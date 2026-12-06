@@ -41,13 +41,13 @@ function setDown(v){
   netDown = v;
   if ((branchScreen(screen)||screen==='more') && !loading) render();             // обновить значок «офлайн»
 }
-function api(action, params, timeout, force){
+function api(action, params, timeout, force, requestId){
   if (!API) return Promise.reject(mkErr('Сервер не подключён — откройте Настройки'));
   if (!navigator.onLine) return Promise.reject(mkErr('Нет интернета (offline)', 'net'));          // без сети не ждём таймаут
   if (netDown && !force) return Promise.reject(mkErr('Нет связи с сервером', 'net'));              // связь только что пропала — не зависаем
   var ctl = window.AbortController ? new AbortController() : null, timer = null;
   if (ctl) timer = setTimeout(function(){ ctl.abort(); }, timeout || 25000);   // чтобы запрос не висел вечно
-  return fetch(API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, signal: ctl?ctl.signal:undefined, body:JSON.stringify({action:action, params:params||[], key:KEY}) })
+  return fetch(API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, signal: ctl?ctl.signal:undefined, body:JSON.stringify({action:action, params:params||[], key:KEY, requestId:requestId||''}) })
     .then(function(r){
       setDown(false);                                       // сервер ответил — связь есть
       if (r.status===404) throw mkErr('По этому адресу ничего нет (404). В Apps Script: Развернуть → Управление развертываниями → возьмите АКТИВНОЕ развертывание и скопируйте «URL веб-приложения», он заканчивается на /exec.', 'http');
@@ -86,15 +86,15 @@ function cacheLoad(){ try{ var v=JSON.parse(localStorage.getItem('bk72_data')||'
 function queueGet(){ try{ var a=JSON.parse(localStorage.getItem('bk72_queue')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
 function queueSet(a){ try{ localStorage.setItem('bk72_queue', JSON.stringify(a)); }catch(e){} }
 /** В очередь; повторная отметка того же ребёнка в тот же день заменяет прежнюю (уходит только последнее решение). */
-function queueAdd(action, params){
+function queueAdd(action, params, requestId){
   var a=queueGet(), from=flushing?1:0;                      // первую запись при отправке не трогаем
   if (action==='setAttendance'){
     for (var i=a.length-1;i>=from;i--){
       var p=a[i].params;
-      if (a[i].action===action && p[0]===params[0] && p[1]===params[1] && p[2]===params[2]){ a[i].params=params; queueSet(a); return; }
+      if (a[i].action===action && p[0]===params[0] && p[1]===params[1] && p[2]===params[2]){ a[i].params=params; a[i].requestId=requestId||a[i].requestId||''; queueSet(a); return; }
     }
   }
-  a.push({action:action, params:params, t:Date.now()}); queueSet(a);
+  a.push({action:action, params:params, requestId:requestId||'', t:Date.now()}); queueSet(a);
 }
 function queueCount(){ return queueGet().length; }
 function failedGet(){ try{ var a=JSON.parse(localStorage.getItem('bk72_failed')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
@@ -129,7 +129,7 @@ function flush(){
     var list=queueGet();
     if (!list.length) return Promise.resolve();
     var it=list[0];
-    return api(it.action, it.params, 20000, true).then(function(){
+    return api(it.action, it.params, 20000, true, it.requestId).then(function(){
       sent++; retryDelay=8000;
       var rest=queueGet(); rest.shift(); queueSet(rest); return step();
     }, function(e){
@@ -174,7 +174,7 @@ function sendingRecover(){
   var n=0, m=0;
   left.forEach(function(it){
     if (!it || !it.action) return;
-    if (it.action==='setAttendance'){ queueAdd(it.action, it.params); n++; }
+    if (it.action==='setAttendance'){ queueAdd(it.action, it.params, it.requestId); n++; }
     else { failedAdd(it, 'Отправка прервалась — проверьте эту запись в таблице'); m++; }
   });
   if (n) kick(400);
@@ -190,13 +190,13 @@ function send(action, params){
   if (!QUEUEABLE[action]) return api(action, params);
   // Берём запись на учёт сразу, ещё до того как она дойдёт до сервера: при частых тапах
   // несколько отметок ждут своей очереди, и если приложение закрыть — мы будем знать, что они не ушли.
-  var it={action:action, params:params, t:Date.now()};
+  var it={action:action, params:params, requestId:(window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('bk72-'+Date.now()+'-'+Math.random().toString(36).slice(2))), t:Date.now()};
   sendingAdd(it);
-  var enqueue=function(){ sendingDone(it); queueAdd(action, params); kick(netDown ? retryDelay : 0); render(); return { queued:true }; };
+  var enqueue=function(){ sendingDone(it); queueAdd(action, params, it.requestId); kick(netDown ? retryDelay : 0); render(); return { queued:true }; };
   var run=function(){
     if (!API){ sendingDone(it); return Promise.reject(mkErr('Сервер не подключён — откройте Настройки')); }
     if (queueCount() || !isOnline()) return enqueue();
-    return api(action, params, action==='setAttendance' ? 12000 : 25000).then(function(r){ sendingDone(it); return r; }, function(e){
+    return api(action, params, action==='setAttendance' ? 12000 : 25000, false, it.requestId).then(function(r){ sendingDone(it); return r; }, function(e){
       if (netErr(e) && !needKey) return enqueue();
       sendingDone(it);
       throw e;
@@ -1699,7 +1699,7 @@ function testApi(){
     return;
   }
   var tctl=window.AbortController?new AbortController():null; if(tctl) setTimeout(function(){ tctl.abort(); },15000);
-  fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},signal:tctl?tctl.signal:undefined,body:JSON.stringify({action:'getAppData',params:[true]})})
+  fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},signal:tctl?tctl.signal:undefined,body:JSON.stringify({action:'getAppData',params:[true],key:(($('sk')&&$('sk').value.trim())||KEY||'')})})
     .then(function(r){ return r.text().then(function(t){ return {s:r.status,t:t}; }); })
     .then(function(x){
       if (x.s===404){ e.innerHTML='<b style="color:var(--bad)">404 — развертывания по этому адресу нет.</b> Скорее всего оно архивировано или скопирован адрес тестового запуска (/dev). Возьмите активное развертывание и адрес на /exec.'; return; }
