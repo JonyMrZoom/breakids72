@@ -1945,6 +1945,11 @@ function adjustBalance(branch, id, delta, reason, operationId) {
     }
     if (opRow) {
       var saved = log.getRange(opRow, 1, 1, 12).getValues()[0];
+      if (String(saved[5]) !== String(id) || txt_(saved[2]) !== txt_(branch) ||
+          Math.abs(num_(saved[6]) - amount) > 0.001 || txt_(saved[7]) !== note) {
+        throw new Error('ID корректировки уже использован для другой операции.');
+      }
+      if (txt_(saved[11]) === 'готово') return kidResult_(sh, L, row);
       var savedBefore = num_(saved[8]), savedAfter = num_(saved[9]), current = num_(get('balance'));
       if (current === savedBefore) setCells_(sh, L, row, { balance: savedAfter });
       else if (current !== savedAfter) throw new Error('Баланс изменился после незавершённой корректировки. Проверьте журнал операций.');
