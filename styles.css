@@ -1333,3 +1333,7 @@ html body .home-aside .quick-card button.quick-action:active{transform:scale(.99
   html body .home-aside .quick-card{padding:15px!important;}
   html body .home-aside .quick-card button.quick-action{min-height:50px!important;font-size:13.5px!important;}
 }
+
+
+/* The quick-access block is removed; its companion sidebar has no mobile content. */
+@media(max-width:699px){html body .home-aside{display:none!important;}}
