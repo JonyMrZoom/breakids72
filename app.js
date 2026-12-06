@@ -196,7 +196,7 @@ function send(action, params){
   var run=function(){
     if (!API){ sendingDone(it); return Promise.reject(mkErr('Сервер не подключён — откройте Настройки')); }
     if (queueCount() || !isOnline()) return enqueue();
-    return api(action, params, action==='setAttendance' ? 12000 : 25000, false, it.requestId).then(function(r){ sendingDone(it); return r; }, function(e){
+    return api(action, params, action==='setAttendance' ? 45000 : 25000, false, it.requestId).then(function(r){ sendingDone(it); return r; }, function(e){
       if (netErr(e) && !needKey) return enqueue();
       sendingDone(it);
       throw e;
@@ -263,6 +263,7 @@ function normalize(d){
 /** Принять данные с сервера как текущие. */
 function adopt(d){
   if (d && d.configured && (!d.branches || !d.config || !d.month)) throw mkErr('Сервер вернул неполные данные — попробуйте обновить', 'transient');
+  if (d && /^\d{4}-\d{2}-\d{2}$/.test(d.today||'')) SERVER_TODAY=d.today;
   normalize(d); applyQueue(d);
   epoch++; S=d; cacheSave(d);
   return d;
@@ -333,7 +334,8 @@ function isTel(t){ return t && t.tagName==='INPUT' && t.type==='tel'; }
 document.addEventListener('input', function(e){ if(isTel(e.target)) e.target.value=fmtPhone(e.target.value); });
 document.addEventListener('focus', function(e){ if(isTel(e.target) && !e.target.value) e.target.value='+7 '; }, true);
 document.addEventListener('blur', function(e){ if(isTel(e.target) && e.target.value.replace(/\D/g,'').length<2) e.target.value=''; }, true);
-function today(){ var d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+var SERVER_TODAY = '';
+function today(){ if (/^\d{4}-\d{2}-\d{2}$/.test(SERVER_TODAY)) return SERVER_TODAY; var d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
 function lbl(iso){ return iso.slice(8,10)+'.'+iso.slice(5,7); }
 /** Сдвиг даты 'yyyy-mm-dd' на n дней без часовых поясов. */
 function addDays(iso, n){ var p=String(iso).split('-'), t=new Date(Date.UTC(+p[0],+p[1]-1,+p[2]+n)); return t.getUTCFullYear()+'-'+pad(t.getUTCMonth()+1)+'-'+pad(t.getUTCDate()); }
@@ -375,7 +377,7 @@ function load(silent){
   loading=true; var ep=epoch; if(!silent) render();
   return api('getAppData',[!!silent, (silent && S) ? (S.sig||'') : ''], silent ? 15000 : 25000).then(function(d){
     loading=false; lastLoad=Date.now();
-    if (d && d.unchanged) return;                            // сервер: «данные те же» — ничего не качаем
+    if (d && d.unchanged){ if (/^\d{4}-\d{2}-\d{2}$/.test(d.today||'')) SERVER_TODAY=d.today; return; }
     if (S && (ep!==epoch || pending)) return;                // пока шёл запрос, на экране что-то изменилось — старый ответ не затираем
     var sig=JSON.stringify(d);
     if (silent && sig===lastSig && S) return;               // ничего не изменилось — не перерисовываем
@@ -1808,7 +1810,7 @@ if ('serviceWorker' in navigator){
 }
 sendingRecover();
 var cached = cacheLoad();
-if (cached && API){ S = cached.d; normalize(S); lastSig = ''; if (bi>=branches().length) bi=0; route(); }   // мгновенный старт из кеша
+if (cached && API){ S = cached.d; if (S && /^\d{4}-\d{2}-\d{2}$/.test(S.today||'')) SERVER_TODAY=S.today; normalize(S); lastSig = ''; if (bi>=branches().length) bi=0; route(); }   // мгновенный старт из кеша
 render();
 load(!!cached);                                                // не ждём отправки очереди: экран уже на кеше
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState==='visible') recover(); });
