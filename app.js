@@ -927,7 +927,7 @@ function renderHome(){
     var b=S.branches[n], kids=(b&&Array.isArray(b.kids))?b.kids:[], gn=kids.filter(goes).length;
     return '<button class="branch-row'+(hb===i?' active':'')+'" onclick="setHB('+i+')"><span class="branch-dot"></span><span class="branch-copy"><b>'+esc(n)+'</b><small>ходят '+gn+' из '+kids.length+'</small></span><strong>'+gn+'</strong>'+IC.chev+'</button>';
   }).join('');
-  h+='</section><section class="aside-card quick-card"><div class="eyebrow">БЫСТРЫЙ ДОСТУП</div><h2>Что делаем?</h2><button class="quick-action" onclick="homeGo(&quot;main&quot;)">'+IC.cal+'<span>Отметить посещаемость</span>'+IC.chev+'</button><button class="quick-action" onclick="homeGo(&quot;kids&quot;)">'+IC.users+'<span>Открыть учеников</span>'+IC.chev+'</button><button class="quick-action" onclick="paySeg=&quot;debt&quot;;homeGo(&quot;pay&quot;)">'+IC.wallet+'<span>Проверить задолженности</span>'+IC.chev+'</button></section></aside></div>';
+  h+='</section></aside></div>';
   $('app').innerHTML=h+'</div>'+navHtml('home');
 }
 
