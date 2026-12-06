@@ -906,7 +906,7 @@ function tile(ic, val, label, click, cls){
 function renderHome(){
   var st=homeStats(hb), mp=monthPay(hb), nl=activeLeads().length, tk=homeTasks(hb);
   var names = hb>=0 ? [branches()[hb]] : branches();
-  var h='<div class="content home"><div class="hero"><div class="hrow"><img class="wmimg light" src="assets/crew-wordmark-light.svg" alt="CREW">'+
+  var h='<div class="content home"><div class="hero"><div class="hrow"><img class="wmimg light" src="assets/crew-wordmark-blue.svg" alt="CREW">'+
     '<button class="ib dk" onclick="openSettings()" aria-label="Настройки">'+IC.gear+'</button></div>'+
     '<div class="hi">'+esc(greet())+'</div><div class="hd">'+esc(humanDate(today()))+' · '+esc(S.monthLabel)+(isOnline()?'':' · офлайн')+'</div>'+
     '<div class="hsel">'+['Все филиалы'].concat(branches()).map(function(n,i){ return '<button class="'+(i-1===hb?'on':'')+'" onclick="setHB('+(i-1)+')">'+esc(n)+'</button>'; }).join('')+'</div></div>'+
