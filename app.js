@@ -707,7 +707,7 @@ function avatar(n){ var c=AVC[(String(n).charCodeAt(0)+String(n).length)%AVC.len
 var payLog=null, payLogAt=0, payLogLoading=false, paySeg='log', kf='all', hb=-1;
 function curPayLog(){
   if (payLog) return payLog;
-  try{ var v=JSON.parse(localStorage.getItem('bk72_paylog')||'null'); if (v && S && v.k===S.monthLabel && Array.isArray(v.l)){ payLog=v.l; payLogAt=v.t||0; return v.l; } }catch(e){}
+  try{ var v=JSON.parse(localStorage.getItem('bk72_paylog')||'null'); if (v && S && v.k===S.monthLabel && Array.isArray(v.l) && (!v.l.length || v.l.every(function(x){return Number(x.row)>1 && x.childId && x.branch;}))){ payLog=v.l; payLogAt=v.t||0; return v.l; } }catch(e){}
   return null;
 }
 function loadPayLog(force){
