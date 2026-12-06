@@ -981,7 +981,7 @@ function renderPay(){
         '<div class="bars">'+(function(){ var s=''; for(var d=1;d<=mp.days;d++) s+='<i class="'+(mp.by[d]?'':'z')+'" style="height:'+(mp.by[d]&&max?Math.max(8,Math.round(mp.by[d]/max*100)):4)+'%" title="'+d+': '+rub(mp.by[d])+'"></i>'; return s; })()+'</div>'+
         '<div class="axis">'+ax.map(function(d){ return '<span>'+d+'</span>'; }).join('')+'</div>'+
         '<div class="sech"><b>Последние оплаты</b></div>';
-      h+= mp.list.length ? mp.list.slice(0,40).map(function(r){
+      h+= mp.list.length ? mp.list.slice(0,100).map(function(r){
         return '<div class="card pay-item"><div class="main"><div class="nm">'+esc(r.name)+'</div><div class="hint pay-meta">'+esc(String(r.date).slice(0,5))+' · '+esc(r.type)+(r.branch?' · '+esc(r.branch):'')+'</div></div><div class="am2">'+rub(r.amount)+'</div>'+
           '<button class="pay-delete" type="button" title="Удалить оплату" aria-label="Удалить оплату" onclick="removePayment('+Number(r.row)+',\''+encodeURIComponent(String(r.childId||''))+'\','+Number(r.amount)+',\''+encodeURIComponent(String(r.branch||''))+'\')">Удалить</button></div>';
       }).join('') : '<div class="hint">Оплат через приложение в этом месяце не было.</div>';
