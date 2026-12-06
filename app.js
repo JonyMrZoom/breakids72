@@ -939,6 +939,26 @@ function renderKids(){
 }
 
 // --- Оплаты ---
+var deletingPaymentRows={};
+function removePayment(rowNum, childIdEncoded, amount, branchEncoded){
+  var childId='', branch='';
+  try{ childId=decodeURIComponent(childIdEncoded||''); branch=decodeURIComponent(branchEncoded||''); }catch(e){}
+  if (!rowNum || !childId || !branch || !(Number(amount)>0)) { toast('Не удалось определить оплату. Обновите список.'); return; }
+  if (deletingPaymentRows[rowNum]) return;
+  if (!confirm('Удалить оплату '+rub(amount)+' для '+(payLog||[]).filter(function(x){return Number(x.row)===Number(rowNum);}).map(function(x){return x.name;})[0]+'?\\n\\nСумма будет вычтена из баланса ребёнка. Это действие нельзя отменить.')) return;
+  deletingPaymentRows[rowNum]=true;
+  var requestId=(window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('bk72-del-'+Date.now()+'-'+Math.random().toString(36).slice(2)));
+  api('deletePayment',[Number(rowNum),childId,Number(amount),branch],30000,false,requestId).then(function(){
+    toast('Оплата удалена, баланс пересчитан');
+    payLog=null; payLogAt=0;
+    try{ localStorage.removeItem('bk72_paylog'); }catch(e){}
+    load(false);
+    loadPayLog(true);
+  }).catch(function(e){ toast('Не удалось удалить оплату: '+e.message); loadPayLog(true); }).then(function(){
+    delete deletingPaymentRows[rowNum];
+    if(screen==='pay') render();
+  });
+}
 function setPS(s){ paySeg=s; render(); if (s==='log') loadPayLog(); }
 function renderPay(){
   var b=B(), mp=monthPay(), debts=(b&&b.kids?b.kids:[]).filter(function(k){ return k.remainder<0; });
@@ -962,7 +982,8 @@ function renderPay(){
         '<div class="axis">'+ax.map(function(d){ return '<span>'+d+'</span>'; }).join('')+'</div>'+
         '<div class="sech"><b>Последние оплаты</b></div>';
       h+= mp.list.length ? mp.list.slice(0,40).map(function(r){
-        return '<div class="card"><div class="main"><div class="nm">'+esc(r.name)+'</div><div class="hint" style="margin:2px 0 0">'+esc(String(r.date).slice(0,5))+' · '+esc(r.type)+'</div></div><div class="am2">'+rub(r.amount)+'</div></div>';
+        return '<div class="card pay-item"><div class="main"><div class="nm">'+esc(r.name)+'</div><div class="hint pay-meta">'+esc(String(r.date).slice(0,5))+' · '+esc(r.type)+(r.branch?' · '+esc(r.branch):'')+'</div></div><div class="am2">'+rub(r.amount)+'</div>'+
+          '<button class="pay-delete" type="button" title="Удалить оплату" aria-label="Удалить оплату" onclick="removePayment('+Number(r.row)+',\''+encodeURIComponent(String(r.childId||''))+'\','+Number(r.amount)+',\''+encodeURIComponent(String(r.branch||''))+'\')">Удалить</button></div>';
       }).join('') : '<div class="hint">Оплат через приложение в этом месяце не было.</div>';
     }
   } else if (paySeg==='abon'){
