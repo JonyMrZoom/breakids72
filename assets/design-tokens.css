@@ -1,20 +1,20 @@
-/* CREW 4.0 — task-first design tokens */
+/* CREW 5.0 — shared visual tokens */
 :root{
-  --crew-bg:#F4F6FA;
+  --crew-bg:#F3F5F9;
   --crew-surface:#FFFFFF;
-  --crew-surface-muted:#EEF2F8;
-  --crew-ink:#111827;
+  --crew-surface-muted:#EEF2F7;
+  --crew-ink:#172033;
   --crew-muted:#667085;
-  --crew-border:#E5EAF1;
-  --crew-accent:#1769F5;
+  --crew-border:#E3E8F0;
+  --crew-accent:#2563EB;
   --crew-accent-soft:#EAF1FF;
-  --crew-brand:#1769F5;
+  --crew-brand:#2563EB;
   --crew-brand-soft:#EAF1FF;
-  --crew-success:#15945B;
-  --crew-success-soft:#E8F7EF;
-  --crew-danger:#D04438;
+  --crew-success:#168653;
+  --crew-success-soft:#E9F7EF;
+  --crew-danger:#C8443A;
   --crew-danger-soft:#FFF0EE;
-  --crew-radius-card:17px;
-  --crew-radius-control:13px;
-  --crew-shadow-card:0 2px 8px rgba(16,24,40,.035);
+  --crew-radius-card:16px;
+  --crew-radius-control:12px;
+  --crew-shadow-card:0 2px 8px rgba(20,35,60,.035);
 }
