@@ -1042,3 +1042,29 @@ html body .sync-note{border-color:#F0D9D7;background:#FCF3F2;color:#A64F49;borde
 @media(min-width:900px){
   html body .hero{border-radius:24px;}
 }
+
+
+/* CREW 3.1 — consistent headers and useful mobile home */
+html body .top .title{letter-spacing:-.25px;font-weight:850;}
+html body .top .logo{border-radius:12px;border-color:#E4EAF4;background:#242A34;}
+html body .top .logo img{object-fit:cover;}
+@media(max-width:699px){
+  /* Keep the same header identity across every section. */
+  html body .top{background:rgba(255,255,255,.97);border-bottom:1px solid #E8ECF2;}
+  html body .top .row{gap:11px;}
+  html body .top .logo{width:38px;height:38px;border-radius:12px;}
+  html body .top .title{font-size:17px;line-height:1.15;}
+  html body .top .sub{font-size:12px;line-height:1.25;color:#7B8492;}
+  /* When the schedule is short, show the existing quick actions instead of leaving a blank screen. */
+  html body .home-aside{display:block;margin-top:16px;}
+  html body .home-aside>.aside-card:first-child{display:none;}
+  html body .home-aside .quick-card{display:block;padding:15px 14px 10px;border:1px solid var(--border);border-radius:19px;background:#fff;box-shadow:var(--shadow);}
+  html body .home-aside .quick-card>.eyebrow{display:block;margin:0 2px 3px;}
+  html body .home-aside .quick-card h2{margin:2px 2px 8px;font-size:16px;}
+  html body .home-aside .quick-action{min-height:45px;padding:9px 7px;border-top:1px solid #F0F2F6;border-radius:0;font-size:12.5px;}
+  html body .home-aside .quick-action:first-of-type{border-top:0;}
+  html body .home-aside .quick-action>svg:first-child{width:18px;height:18px;}
+  html body .home-aside .quick-action>svg:last-child{width:15px;height:15px;}
+  /* Slightly tighter rows in the secondary menu, without reducing tap targets too far. */
+  html body .row2{min-height:70px;padding:12px 13px;margin-bottom:8px;border-radius:17px;}
+}
