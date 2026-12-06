@@ -945,7 +945,7 @@ function removePayment(rowNum, childIdEncoded, amount, branchEncoded){
   try{ childId=decodeURIComponent(childIdEncoded||''); branch=decodeURIComponent(branchEncoded||''); }catch(e){}
   if (!rowNum || !childId || !branch || !(Number(amount)>0)) { toast('Не удалось определить оплату. Обновите список.'); return; }
   if (deletingPaymentRows[rowNum]) return;
-  if (!confirm('Удалить оплату '+rub(amount)+' для '+(payLog||[]).filter(function(x){return Number(x.row)===Number(rowNum);}).map(function(x){return x.name;})[0]+'?\\n\\nСумма будет вычтена из баланса ребёнка. Это действие нельзя отменить.')) return;
+  if (!confirm('Удалить оплату '+rub(amount)+' для '+(payLog||[]).filter(function(x){return Number(x.row)===Number(rowNum);}).map(function(x){return x.name;})[0]+'?\n\nСумма будет вычтена из баланса ребёнка. Это действие нельзя отменить.')) return;
   deletingPaymentRows[rowNum]=true;
   var requestId=(window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('bk72-del-'+Date.now()+'-'+Math.random().toString(36).slice(2)));
   api('deletePayment',[Number(rowNum),childId,Number(amount),branch],30000,false,requestId).then(function(){
