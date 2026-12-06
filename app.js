@@ -214,7 +214,18 @@ function applyQueue(d, only){
   if (!d || !d.branches) return d;
   queueGet().forEach(function(it){
     try{
-      var p=it.params, b=d.branches[p[0]]; if (!b || !b.kids || (only && p[0]!==only)) return;
+      var p=it.params;
+      if (it.action==='convertLead'){
+        var lead=(d.leads||[]).filter(function(x){ return String(x.id)===String(p[0]); })[0];
+        if (!lead || (only && lead.branch!==only)) return;
+        var cb=d.branches[lead.branch]; if(!cb||!cb.kids||!d.config) return;
+        var sg2=p[2]==='single', cnt2=Math.max(0,Math.min(100,Math.round(Number(p[3])||0)));
+        var price2=sg2?d.config.singlePrice:d.config.abonPrice, amount2=cnt2?(sg2?d.config.singlePrice:cnt2*d.config.abonPrice):0;
+        cb.kids.push({id:'tmp-cq'+it.t,name:lead.name,group:p[1],phone1:lead.phone||'',phone2:'',payType:sg2?'РАЗОВОЕ':'АБОНЕМЕНТ',balance:amount2,price:price2,remainder:amount2,visits:0,attendance:{},missed:0,lastVisit:'',pendingNew:true});
+        d.leads=(d.leads||[]).filter(function(x){return String(x.id)!==String(p[0]);});
+        return;
+      }
+      var b=d.branches[p[0]]; if (!b || !b.kids || (only && p[0]!==only)) return;
       var k=null;
       if (it.action!=='addChild') for (var i=0;i<b.kids.length;i++) if (b.kids[i].id===p[1]){ k=b.kids[i]; break; }
       if (it.action==='setAttendance' && k){
@@ -234,14 +245,6 @@ function applyQueue(d, only){
         var price=sg?d.config.singlePrice:d.config.abonPrice, amount=cnt?(sg?d.config.singlePrice:cnt*d.config.abonPrice):0;
         b.kids.push({ id:'tmp-q'+it.t, name:p[1], group:p[2], phone1:p[3]||'', phone2:p[4]||'', payType: sg?'РАЗОВОЕ':'АБОНЕМЕНТ', balance:amount,
           price:price, remainder:amount, visits:0, attendance:{}, missed:0, lastVisit:'', pendingNew:true });
-      } else if (it.action==='convertLead'){
-        var lead=(d.leads||[]).filter(function(x){ return String(x.id)===String(p[0]); })[0];
-        if (!lead) return;
-        var cb=d.branches[lead.branch]; if(!cb||!cb.kids) return;
-        var sg2=p[2]==='single', cnt2=Math.max(0,Math.min(100,Math.round(Number(p[3])||0)));
-        var price2=sg2?d.config.singlePrice:d.config.abonPrice, amount2=cnt2?(sg2?d.config.singlePrice:cnt2*d.config.abonPrice):0;
-        cb.kids.push({id:'tmp-cq'+it.t,name:lead.name,group:p[1],phone1:lead.phone||'',phone2:'',payType:sg2?'РАЗОВОЕ':'АБОНЕМЕНТ',balance:amount2,price:price2,remainder:amount2,visits:0,attendance:{},missed:0,lastVisit:'',pendingNew:true});
-        d.leads=(d.leads||[]).filter(function(x){return String(x.id)!==String(p[0]);});
       }
     }catch(e){}
   });
