@@ -230,9 +230,18 @@ function applyQueue(d, only){
         var f=p[2]; k.name=f.name||k.name; k.group=f.group||k.group; k.phone1=f.phone1; k.phone2=f.phone2; k.payType=f.payType||k.payType;
         k.price=Number(f.price)||k.price; k.balance=Number(f.balance)||0; k.remainder=k.balance-k.visits*k.price;
       } else if (it.action==='addChild' && d.config){
-        var sg=p[5]==='single';
-        b.kids.push({ id:'tmp-q'+it.t, name:p[1], group:p[2], phone1:p[3]||'', phone2:p[4]||'', payType: sg?'РАЗОВОЕ':'АБОНЕМЕНТ', balance:0,
-          price: sg?d.config.singlePrice:d.config.abonPrice, remainder:0, visits:0, attendance:{}, missed:0, lastVisit:'', pendingNew:true });
+        var sg=p[5]==='single', cnt=Math.max(0,Math.min(100,Math.round(Number(p[6])||0)));
+        var price=sg?d.config.singlePrice:d.config.abonPrice, amount=cnt?(sg?d.config.singlePrice:cnt*d.config.abonPrice):0;
+        b.kids.push({ id:'tmp-q'+it.t, name:p[1], group:p[2], phone1:p[3]||'', phone2:p[4]||'', payType: sg?'РАЗОВОЕ':'АБОНЕМЕНТ', balance:amount,
+          price:price, remainder:amount, visits:0, attendance:{}, missed:0, lastVisit:'', pendingNew:true });
+      } else if (it.action==='convertLead'){
+        var lead=(d.leads||[]).filter(function(x){ return String(x.id)===String(p[0]); })[0];
+        if (!lead) return;
+        var cb=d.branches[lead.branch]; if(!cb||!cb.kids) return;
+        var sg2=p[2]==='single', cnt2=Math.max(0,Math.min(100,Math.round(Number(p[3])||0)));
+        var price2=sg2?d.config.singlePrice:d.config.abonPrice, amount2=cnt2?(sg2?d.config.singlePrice:cnt2*d.config.abonPrice):0;
+        cb.kids.push({id:'tmp-cq'+it.t,name:lead.name,group:p[1],phone1:lead.phone||'',phone2:'',payType:sg2?'РАЗОВОЕ':'АБОНЕМЕНТ',balance:amount2,price:price2,remainder:amount2,visits:0,attendance:{},missed:0,lastVisit:'',pendingNew:true});
+        d.leads=(d.leads||[]).filter(function(x){return String(x.id)!==String(p[0]);});
       }
     }catch(e){}
   });
@@ -704,7 +713,7 @@ var AVC=[['#E8EDFF','#4058D8'],['#E8EDF5','#334155'],['#E7F3F5','#176B78'],['#E9
 function avatar(n){ var c=AVC[(String(n).charCodeAt(0)+String(n).length)%AVC.length]; return '<div class="av" style="background:'+c[0]+';color:'+c[1]+'">'+esc(initials(n))+'</div>'; }
 
 // --- журнал оплат (для «Оплаты» и плитки на главной) ---
-var payLog=null, payLogAt=0, payLogLoading=false, paySeg='log', kf='all', hb=-1;
+var payLog=null, payLogAt=0, payLogLoading=false, paySeg='log', payBranch=-1, kf='all', hb=-1;
 function curPayLog(){
   if (payLog) return payLog;
   try{ var v=JSON.parse(localStorage.getItem('bk72_paylog')||'null'); if (v && S && v.k===S.monthLabel && Array.isArray(v.l) && (!v.l.length || v.l.every(function(x){return Number(x.row)>1 && x.childId && x.branch;}))){ payLog=v.l; payLogAt=v.t||0; return v.l; } }catch(e){}
@@ -720,17 +729,21 @@ function loadPayLog(force){
   }).catch(function(){}).then(function(){ payLogLoading=false; if (screen==='home'||screen==='pay') render(); });
 }
 function monthPay(sel){
-  var l=curPayLog(); if(!l||!S||!S.month) return null;
+  var source=curPayLog(); if(!source||!S||!S.month) return null;
   var branchName = (typeof sel==='number' && sel>=0) ? branches()[sel] : null;
+  var list=source.filter(function(r){
+    if (branchName && r.branch!==branchName) return false;
+    var m=parseInt(String(r.date).slice(3,5),10);
+    return !m || m===S.month.monthIdx+1;
+  });
+  var payments=list.filter(function(r){ return r.kind!=='adjustment'; });
   var n=new Date(S.month.year,S.month.monthIdx+1,0).getDate(), by=[], total=0, i;
   for(i=0;i<=n;i++) by.push(0);
-  l.forEach(function(r){
-    if (branchName && r.branch!==branchName) return;
-    var d=parseInt(String(r.date).slice(0,2),10), m=parseInt(String(r.date).slice(3,5),10), a=Number(r.amount)||0;
-    if (m && m!==S.month.monthIdx+1) return;
-    total+=a; if (d>=1 && d<=n) by[d]+=a;
+  payments.forEach(function(r){
+    var d=parseInt(String(r.date).slice(0,2),10), amount=Number(r.amount)||0;
+    total+=amount; if (d>=1 && d<=n) by[d]+=amount;
   });
-  return {total:total, by:by, days:n, list:l};
+  return {total:total, by:by, days:n, list:list, payments:payments};
 }
 
 // --- Главная ---
@@ -961,32 +974,61 @@ function removePayment(rowNum, childIdEncoded, amount, branchEncoded){
     if(screen==='pay') render();
   });
 }
+function setPayBranch(i){ payBranch=i; render(); }
+function openBalanceAdjust(id){
+  var k=kid(id); if(!k) return;
+  sheet('<h2>Корректировка баланса</h2><div class="sub">'+esc(k.name)+' · сейчас '+rub(k.balance)+'</div><div style="height:12px"></div>'+
+    '<div class="field"><label for="badelta">Сумма, ₽</label><input id="badelta" type="number" inputmode="decimal" placeholder="Например, 500 или -300"></div>'+
+    '<div class="hint">Положительное число увеличит баланс, отрицательное уменьшит. Это не оплата — операция попадёт в отдельный журнал корректировок.</div>'+
+    '<div class="field"><label for="bareason">Причина</label><input id="bareason" maxlength="200" placeholder="Например, возврат или исправление ошибки"></div>'+
+    '<button class="btn p" id="bago" onclick="doBalanceAdjust(\''+id+'\')">Сохранить корректировку</button><button class="btn q" onclick="openKid(\''+id+'\')">Отмена</button>', 'balance-adjust:'+id);
+}
+function doBalanceAdjust(id){
+  var delta=Number($('badelta').value), reason=$('bareason').value.trim(), branch=bname();
+  if(!Number.isFinite(delta)||!delta||Math.abs(delta)>10000000){toast('Укажите корректную ненулевую сумму');return;}
+  if(!reason){toast('Укажите причину корректировки');return;}
+  if(!isOnline()){toast('Корректировка доступна только при подключении к интернету');return;}
+  $('bago').disabled=true;
+  var requestId=(window.crypto&&crypto.randomUUID?crypto.randomUUID():('bk72-adj-'+Date.now()+'-'+Math.random().toString(36).slice(2)));
+  begin();
+  api('adjustBalance',[branch,id,delta,reason],30000,false,requestId).then(function(r){
+    var k=kid(id); if(k&&r){k.balance=r.balance;k.price=r.price;k.remainder=r.remainder;k.visits=r.visits;}
+    cacheSave(S); payLog=null; payLogAt=0; delete kidLog[id];
+    try{localStorage.removeItem('bk72_paylog');}catch(e){}
+    closeSheet(); render(); openKid(id); loadPayLog(true); toast('Баланс скорректирован на '+(delta>0?'+':'')+rub(delta));
+  }).catch(function(e){toast('Не удалось изменить баланс: '+e.message);var x=$('bago');if(x)x.disabled=false;}).then(function(){end();});
+}
+
 function setPS(s){ paySeg=s; render(); if (s==='log') loadPayLog(); }
+function setPayBranch(i){ payBranch=i; render(); }
 function renderPay(){
-  var b=B(), mp=monthPay(), debts=(b&&b.kids?b.kids:[]).filter(function(k){ return k.remainder<0; });
+  var b=B(), mp=monthPay(payBranch), debts=(b&&b.kids?b.kids:[]).filter(function(k){ return k.remainder<0; });
   var h=topbar('Оплаты', esc(S.monthLabel), paySeg!=='log')+'<div class="content">'+
     '<div class="seg">'+[['log','Оплаты',''],['abon','Абонементы',''],['debt','Долги',debts.length]].map(function(x){
       return '<button class="'+(paySeg===x[0]?'on':'')+(x[0]==='debt'&&x[2]?' red':'')+'" onclick="setPS(\''+x[0]+'\')">'+x[1]+(x[2]!==''?' <b>'+x[2]+'</b>':'')+'</button>'; }).join('')+'</div>';
   if (paySeg==='log'){
+    h+='<div class="tags pay-branches"><button type="button" class="tag'+(payBranch===-1?' on':'')+'" onclick="setPayBranch(-1)">Все филиалы</button>'+
+      branches().map(function(n,i){ return '<button type="button" class="tag'+(payBranch===i?' on':'')+'" onclick="setPayBranch('+i+')">'+esc(n)+'</button>'; }).join('')+'</div>';
     if (!mp) h+='<div class="empty"><h3>'+(isOnline()?'Загружаю оплаты…':'Нет связи')+'</h3>'+(isOnline()?'':'История оплат появится, когда будет интернет.')+'</div>';
     else {
       var max=0, i; for(i=1;i<=mp.days;i++) if (mp.by[i]>max) max=mp.by[i];
       var ax=[1,8,15,22,mp.days].filter(function(v,j,a){ return a.indexOf(v)===j && v<=mp.days; });
-      var single=mp.list.filter(function(r){ return /разов/i.test(String(r.type)); }).length, abon=mp.list.length-single;
-      var avg=mp.list.length?Math.round(mp.total/mp.list.length):0;
+      var single=mp.payments.filter(function(r){ return /разов/i.test(String(r.type)); }).length, abon=mp.payments.length-single;
+      var avg=mp.payments.length?Math.round(mp.total/mp.payments.length):0;
       var days=0; for(i=1;i<=mp.days;i++) if (mp.by[i]) days++;
       h+='<div class="big">'+rub(mp.total)+'</div><div class="bigs">Поступления за '+esc(S.monthLabel.toLowerCase())+'</div>'+
-        '<div class="pstats">'+mp.list.length+' '+plural(mp.list.length,'оплата','оплаты','оплат')+
+        '<div class="pstats">'+mp.payments.length+' '+plural(mp.payments.length,'оплата','оплаты','оплат')+
         ' · в среднем <b>'+rub(avg)+'</b> · '+abon+' '+plural(abon,'абонемент','абонемента','абонементов')+
         (single?(', '+single+' '+plural(single,'разовое','разовых','разовых')):'')+
         ' · '+days+' '+plural(days,'день','дня','дней')+' с оплатами</div>'+
         '<div class="bars">'+(function(){ var s=''; for(var d=1;d<=mp.days;d++) s+='<i class="'+(mp.by[d]?'':'z')+'" style="height:'+(mp.by[d]&&max?Math.max(8,Math.round(mp.by[d]/max*100)):4)+'%" title="'+d+': '+rub(mp.by[d])+'"></i>'; return s; })()+'</div>'+
         '<div class="axis">'+ax.map(function(d){ return '<span>'+d+'</span>'; }).join('')+'</div>'+
-        '<div class="sech"><b>Последние оплаты</b></div>';
+        '<div class="sech"><b>Последние операции</b></div>';
       h+= mp.list.length ? mp.list.slice(0,100).map(function(r){
-        return '<div class="card pay-item"><div class="main"><div class="nm">'+esc(r.name)+'</div><div class="hint pay-meta">'+esc(String(r.date).slice(0,5))+' · '+esc(r.type)+(r.branch?' · '+esc(r.branch):'')+'</div></div><div class="am2">'+rub(r.amount)+'</div>'+
-          '<button class="pay-delete" type="button" title="Удалить оплату" aria-label="Удалить оплату" onclick="removePayment('+Number(r.row)+',\''+encodeURIComponent(String(r.childId||''))+'\','+Number(r.amount)+',\''+encodeURIComponent(String(r.branch||''))+'\')">Удалить</button></div>';
-      }).join('') : '<div class="hint">Оплат через приложение в этом месяце не было.</div>';
+        var isAdj=r.kind==='adjustment', amount=isAdj?(r.amount<0?'−':' +')+rub(Math.abs(r.amount)):rub(r.amount);
+        return '<div class="card pay-item"><div class="main"><div class="nm">'+esc(r.name)+'</div><div class="hint pay-meta">'+esc(String(r.date).slice(0,5))+' · '+esc(r.type)+(r.branch?' · '+esc(r.branch):'')+(r.reason?' · '+esc(r.reason):'')+'</div></div><div class="am2">'+amount+'</div>'+
+          (isAdj?'':'<button class="pay-delete" type="button" title="Удалить оплату" aria-label="Удалить оплату" onclick="removePayment('+Number(r.row)+',\''+encodeURIComponent(String(r.childId||''))+'\','+Number(r.amount)+',\''+encodeURIComponent(String(r.branch||''))+'\')">Удалить</button>')+'</div>';
+      }).join('') : '<div class="hint">Операций за этот месяц нет.</div>';
     }
   } else if (paySeg==='abon'){
     var ab=(b&&b.kids?b.kids:[]).filter(function(k){ return k.payType!=='РАЗОВОЕ' && !k.pendingNew; });
@@ -1177,34 +1219,46 @@ function openJoin(id){
       '<button type="button" class="tag new'+(g.length?'':' on')+'" data-g="__new" onclick="pickGroup(\'jg\',this)">+ новая</button>'+
     '</div><input id="jgn" placeholder="Название новой группы"'+(g.length?' hidden':'')+'></div>'+
     '<div class="field"><label>Как платит</label><div class="pick" id="jp"><button class="on" data-t="abon" onclick="setJ(\'abon\')">Абонемент</button><button data-t="single" onclick="setJ(\'single\')">Разово</button></div></div>'+
+    '<div class="field"><label><input id="jfirst" type="checkbox" onchange="toggleJoinPay()"> Сразу принять первый платёж</label></div>'+
+    '<div class="field" id="jcountWrap" hidden><label for="jcount">Количество занятий в первом абонементе</label><input id="jcount" type="number" inputmode="numeric" min="1" max="100" value="'+(B().dates.length||8)+'"></div>'+
     '<div class="hint" style="margin-bottom:12px">Ребёнок появится в таблице филиала, телефон перенесётся. Запись получит статус «Занимается».</div>'+
     '<button class="btn p" id="jgo" onclick="doJoin(\''+id+'\')">Зачислить</button><button class="btn q" onclick="openLead(\''+id+'\')">Назад</button>', 'join:'+id);
 }
-function setJ(t){ jtype=t; document.querySelectorAll('#jp button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-t')===t); }); }
+function setJ(t){
+  jtype=t;
+  document.querySelectorAll('#jp button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-t')===t); });
+  toggleJoinPay();
+}
+function toggleJoinPay(){
+  var on=$('jfirst')&&$('jfirst').checked, wrap=$('jcountWrap');
+  if(wrap) wrap.hidden=!on || jtype==='single';
+}
 function doJoin(id){
   var g=groupVal('jg');
   if(!g){ toast('Выберите группу'); return; }
   var l=lead(id); if(!l) return;
-  $('jgo').disabled=true; begin();
   var branch=l.branch, type=jtype;
+  var initialCount=$('jfirst')&&$('jfirst').checked?(type==='single'?1:Math.max(1,Math.min(100,Math.round(Number($('jcount').value)||1)))):0;
+  $('jgo').disabled=true; begin();
+  var initialAmount=initialCount?(type==='single'?S.config.singlePrice:initialCount*S.config.abonPrice):0;
   /** Ребёнок сразу переезжает в группу на экране, а запись пропадает из «Записались». */
   var applyLocal=function(){
     S.leads=(S.leads||[]).filter(function(x){ return x.id!==id; });
     var b=S.branches[branch];
     if (b && b.kids) b.kids.push({ id:'tmp-'+Date.now(), name:l.name, group:g, phone1:l.phone||'', phone2:'',
-      payType: type==='single'?'РАЗОВОЕ':'АБОНЕМЕНТ', balance:0, price: type==='single'?S.config.singlePrice:S.config.abonPrice,
-      remainder:0, visits:0, attendance:{}, missed:0, lastVisit:'', pendingNew:true });
-    cacheSave(S); closeSheet(); render(); toast('Зачислен(а) в «'+g+'»');
+      payType: type==='single'?'РАЗОВОЕ':'АБОНЕМЕНТ', balance:initialAmount, price: type==='single'?S.config.singlePrice:S.config.abonPrice,
+      remainder:initialAmount, visits:0, attendance:{}, missed:0, lastVisit:'', pendingNew:true });
+    cacheSave(S); closeSheet(); render(); toast(initialCount?'Зачислен(а), первый платёж '+rub(initialAmount):'Зачислен(а) в «'+g+'»');
   };
-  if (isTmp(id)){                                        // запись ещё не в таблице — сразу добавим как ребёнка
+  if (isTmp(id)){
     dropQueuedLead(l);
-    queueAdd('addChild',[branch,l.name,g,l.phone||'','',type]);
+    queueAdd('addChild',[branch,l.name,g,l.phone||'','',type,initialCount]);
     applyLocal(); end(); flush(); return;
   }
-  send('convertLead',[id,g,type]).then(function(r){
+  send('convertLead',[id,g,type,initialCount]).then(function(r){
     if (r && r.queued){ applyLocal(); return; }
     putBranch(r.branch,r.data); S.leads=r.leads; cacheSave(S);
-    closeSheet(); render(); toast('Зачислен(а) в «'+g+'»');
+    closeSheet(); render(); toast(initialCount?'Зачислен(а), первый платёж '+rub(initialAmount):'Зачислен(а) в «'+g+'»');
   }).catch(function(e){ toast('Ошибка: '+e.message); var x=$('jgo'); if(x) x.disabled=false; }).then(function(){ end(); });
 }
 
@@ -1408,8 +1462,10 @@ function refreshSheet(){ if (sheetKey && sheetKey.indexOf('task:')===0){ openTas
 // ======== карточка ребёнка ========
 var kidLog={};                       // id -> {t, html}: история оплат ребёнка, чтобы не дёргать таблицу на каждый тап
 function kidLogHtml(l){
-  return l.length ? l.map(function(r){ return '<div class="line"><div class="dt">'+esc(r.date)+'</div><div class="grow">'+esc(r.type)+'</div><div class="am">'+rub(r.amount)+'</div></div>'; }).join('')
-                  : '<div class="hint">Оплат через приложение в этом месяце не было.</div>';
+  return l.length ? l.map(function(r){
+    var amount=r.kind==='adjustment'?(r.amount<0?'−':' +')+rub(Math.abs(r.amount)):rub(r.amount);
+    return '<div class="line"><div class="dt">'+esc(r.date)+'</div><div class="grow">'+esc(r.type)+(r.reason?' · '+esc(r.reason):'')+'</div><div class="am">'+amount+'</div></div>';
+  }).join('') : '<div class="hint">Операций за этот месяц нет.</div>';
 }
 function openKid(id){
   var k=kid(id); if(!k) return;
@@ -1426,6 +1482,7 @@ function openKid(id){
     '<div class="sec">Посещения · '+esc(S.monthLabel)+'</div>'+cal(k)+
     '<div class="sec">Родители</div>'+phones+
     '<button class="btn p" onclick="openPay(\''+id+'\')">Внести оплату</button>'+
+    '<button class="btn s" onclick="openBalanceAdjust(\''+id+'\')">Корректировать баланс</button>'+
     '<div class="two"><button class="btn s" onclick="openEdit(\''+id+'\')">Изменить</button><button class="btn s" onclick="share(\''+id+'\')">Отчёт родителю</button></div>'+
     '<div class="sec">Место в списке</div>'+
     '<div class="moverow"><button onclick="moveKid(\''+id+'\',-1)">↑ Выше</button><button onclick="moveKid(\''+id+'\',1)">↓ Ниже</button></div>'+
