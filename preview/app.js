@@ -1819,6 +1819,9 @@ function saveApi(){
   api('getAppData',[],25000,true).then(function(d){ adopt(d); lastSig=''; lastLoad=Date.now(); sel={}; renderSettings(); toast('Готово: '+d.ssName); flush(); })
     .catch(function(e){ renderSettings(); toast('Сервер не отвечает: '+e.message); });
 }
+/* PREVIEW SAFETY: серверные запросы полностью отключены; никаких записей в Google Sheets. */
+api = function(){ return Promise.reject(mkErr('Это тестовая копия интерфейса: подключение к серверу отключено.')); };
+saveApi = function(){ toast('В тестовой копии подключение к серверу отключено.'); };
 var monthBusy=false;
 function delay(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 /** Свежие данные с несколькими попытками: связь после долгой операции часто «моргает». */
