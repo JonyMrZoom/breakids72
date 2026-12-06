@@ -504,7 +504,7 @@ function doPost(e) {
       if (saved) {
         var previous = JSON.parse(saved);
         if (previous.h !== fingerprint) throw new Error('ID операции уже использован для другого запроса');
-        out = { ok: true, result: { duplicate: true } };
+        out = { ok: true, result: body.action === 'adjustBalance' ? fn.apply(null, params) : { duplicate: true } };
       } else {
         var result = fn.apply(null, params);
         props.setProperty(markerKey, JSON.stringify({ h: fingerprint, t: Date.now() }));
@@ -1918,7 +1918,7 @@ function deletePayment(rowNum, childId, amount, branch) {
 
 function balanceAdjustmentsSheet_() {
   var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(BALANCE_LOG_SHEET);
-  var headers = ['Дата', 'Месяц', 'Филиал', 'Группа', 'Имя', 'ID ребёнка', 'Изменение', 'Причина', 'Баланс до', 'Баланс после'];
+  var headers = ['Дата', 'Месяц', 'Филиал', 'Группа', 'Имя', 'ID ребёнка', 'Изменение', 'Причина', 'Баланс до', 'Баланс после', 'ID операции', 'Статус'];
   if (!sh) {
     sh = ss.insertSheet(BALANCE_LOG_SHEET);
     sh.getRange(1, 1, 1, headers.length).setValues([headers])
@@ -1929,18 +1929,35 @@ function balanceAdjustmentsSheet_() {
   return sh;
 }
 /** Корректировка баланса — отдельная операция, не маскируется под оплату. */
-function adjustBalance(branch, id, delta, reason) {
+function adjustBalance(branch, id, delta, reason, operationId) {
   return withLock_(function () {
-    var amount = num_(delta), note = txt_(reason).slice(0, 200);
+    var amount = num_(delta), note = txt_(reason).slice(0, 200), opId = txt_(operationId);
     if (!amount || Math.abs(amount) > 10000000) throw new Error('Укажите корректную ненулевую сумму корректировки');
     if (!note) throw new Error('Укажите причину корректировки');
+    if (!/^[A-Za-z0-9_-]{8,120}$/.test(opId)) throw new Error('Не удалось подтвердить ID корректировки. Повторите операцию.');
     var cfg = config_(), sh = branchSheet_(branch), L = layout_(sh, cfg.month.year), row = rowById_(sh, L, id);
     var values = sh.getRange(row, 1, 1, L.lastCol).getValues()[0];
     var get = function (k) { return L.col[k] ? values[L.col[k] - 1] : ''; };
-    var before = num_(get('balance')), after = before + amount;
+    var before = num_(get('balance')), after = before + amount, log = balanceAdjustmentsSheet_(), last = log.getLastRow(), opRow = 0;
+    if (last >= 2) {
+      var ids = log.getRange(2, 11, last - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === opId) { opRow = i + 2; break; }
+    }
+    if (opRow) {
+      var saved = log.getRange(opRow, 1, 1, 12).getValues()[0];
+      var savedBefore = num_(saved[8]), savedAfter = num_(saved[9]), current = num_(get('balance'));
+      if (current === savedBefore) setCells_(sh, L, row, { balance: savedAfter });
+      else if (current !== savedAfter) throw new Error('Баланс изменился после незавершённой корректировки. Проверьте журнал операций.');
+      recalc_(sh, row, row);
+      log.getRange(opRow, 12).setValue('готово');
+      return kidResult_(sh, L, row);
+    }
+    // Сначала фиксируем намерение с уникальным ID. Повтор запроса сможет безопасно завершить операцию.
+    log.appendRow([new Date(), cfg.month.label, branch, txt_(get('group')), txt_(get('name')), String(id), amount, note, before, after, opId, 'ожидает']);
+    opRow = log.getLastRow();
     setCells_(sh, L, row, { balance: after });
     recalc_(sh, row, row);
-    balanceAdjustmentsSheet_().appendRow([new Date(), cfg.month.label, branch, txt_(get('group')), txt_(get('name')), String(id), amount, note, before, after]);
+    log.getRange(opRow, 12).setValue('готово');
     return kidResult_(sh, L, row);
   });
 }
@@ -1963,7 +1980,7 @@ function getPaymentLog(limit, childId) {
   }
   var adj = ss.getSheetByName(BALANCE_LOG_SHEET);
   if (adj && adj.getLastRow() >= 2) {
-    adj.getRange(2, 1, adj.getLastRow() - 1, Math.max(adj.getLastColumn(), 10)).getValues().forEach(function (r, i) {
+    adj.getRange(2, 1, adj.getLastRow() - 1, Math.max(adj.getLastColumn(), 12)).getValues().forEach(function (r, i) {
       if (txt_(r[1]) !== month) return;
       var id = String(r[5]);
       if (childId && id !== String(childId)) return;
