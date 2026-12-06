@@ -593,9 +593,10 @@ function summary(b){
   var mark = s===today() ? '<span class="tag g">сегодня</span>' : (s>today() ? '<span class="tag f">ещё не прошла</span>' : '<span class="tag w">другой день</span>');
   var qn = queueCount();
   if (!isOnline() || qn) mark += '<span class="tag off">'+(isOnline()?'':'офлайн')+(qn?(isOnline()?'':' · ')+qn+' ждут':'')+'</span>';
-  return '<div class="summary">'+
+  return (qn?'<div class="sync-note" role="status">'+(isOnline()?'Синхронизация: ':'Нет связи. Записи сохранены на устройстве: ')+qn+' '+plural(qn,'запись ожидает','записи ожидают','записей ожидают')+' отправки.</div>':'')+
+    '<div class="summary">'+
     '<button class="datebtn" onclick="openStart(bi)" aria-label="Сменить филиал или дату">'+DOW[d.getDay()].toLowerCase()+', '+d.getDate()+' '+GEN[d.getMonth()]+IC.down+'</button>'+
-    mark+'<span class="came">пришли <b>'+n+'</b> из '+b.kids.length+'</span></div>'+
+    mark+'<span class="came">Отмечено <b>'+n+'</b> из '+b.kids.length+'</span></div>'+
     (s<=today()&&b.kids.length?'<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="'+b.kids.length+'" aria-valuenow="'+n+'"><i style="width:'+Math.round(n/b.kids.length*100)+'%"></i></div>':'');
 }
 var AWAY = 4;                       // столько пропущенных подряд = «давно не было»
@@ -623,8 +624,10 @@ function gchips(kids){
   var g=groups({kids:kids}).order;
   if (gf && g.indexOf(gf)<0) gf='';
   if (g.length<2) return '';
-  return '<div class="seg gseg" role="group" aria-label="Группа"><button class="'+(gf===''?'on':'')+'" onclick="setGF(\'\')">Все группы</button>'+
-    g.map(function(n){ return '<button class="'+(gf===n?'on':'')+'" data-g="'+esc(n)+'" onclick="setGF(this.getAttribute(\'data-g\'))">'+esc(n)+'</button>'; }).join('')+'</div>';
+  return '<label class="group-filter"><span>Группа</span><select aria-label="Фильтр по группе" onchange="setGF(this.value)">'+
+    '<option value=""'+(gf===''?' selected':'')+'>Все группы</option>'+
+    g.map(function(n){ return '<option value="'+esc(n)+'"'+(gf===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')+
+    '</select></label>';
 }
 function setGF(n){ gf=n; render(); }
 function list(b){
