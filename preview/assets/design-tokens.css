@@ -1,0 +1,20 @@
+/* CREW 4.0 — task-first design tokens */
+:root{
+  --crew-bg:#F4F6FA;
+  --crew-surface:#FFFFFF;
+  --crew-surface-muted:#EEF2F8;
+  --crew-ink:#111827;
+  --crew-muted:#667085;
+  --crew-border:#E5EAF1;
+  --crew-accent:#1769F5;
+  --crew-accent-soft:#EAF1FF;
+  --crew-brand:#1769F5;
+  --crew-brand-soft:#EAF1FF;
+  --crew-success:#15945B;
+  --crew-success-soft:#E8F7EF;
+  --crew-danger:#D04438;
+  --crew-danger-soft:#FFF0EE;
+  --crew-radius-card:17px;
+  --crew-radius-control:13px;
+  --crew-shadow-card:0 2px 8px rgba(16,24,40,.035);
+}
