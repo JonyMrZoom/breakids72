@@ -992,14 +992,22 @@ function doBalanceAdjust(id){
   if(!reason){toast('Укажите причину корректировки');return;}
   if(!isOnline()){toast('Корректировка доступна только при подключении к интернету');return;}
   $('bago').disabled=true;
-  var requestId=(window.crypto&&crypto.randomUUID?crypto.randomUUID():('bk72-adj-'+Date.now()+'-'+Math.random().toString(36).slice(2)));
+  var pendingKey='bk72_adjust_'+encodeURIComponent(branch)+'_'+encodeURIComponent(id), requestId='';
+  try {
+    var saved=JSON.parse(localStorage.getItem(pendingKey)||'null');
+    if(saved&&Number(saved.delta)===delta&&String(saved.reason)===reason) requestId=String(saved.id||'');
+  } catch(e) {}
+  if(!requestId) {
+    requestId=(window.crypto&&crypto.randomUUID?crypto.randomUUID():('bk72-adj-'+Date.now()+'-'+Math.random().toString(36).slice(2)));
+    try{localStorage.setItem(pendingKey,JSON.stringify({id:requestId,delta:delta,reason:reason}));}catch(e){}
+  }
   begin();
-  api('adjustBalance',[branch,id,delta,reason],30000,false,requestId).then(function(r){
+  api('adjustBalance',[branch,id,delta,reason,requestId],30000,false,requestId).then(function(r){
     var k=kid(id); if(k&&r){k.balance=r.balance;k.price=r.price;k.remainder=r.remainder;k.visits=r.visits;}
     cacheSave(S); payLog=null; payLogAt=0; delete kidLog[id];
-    try{localStorage.removeItem('bk72_paylog');}catch(e){}
+    try{localStorage.removeItem('bk72_paylog');localStorage.removeItem(pendingKey);}catch(e){}
     closeSheet(); render(); openKid(id); loadPayLog(true); toast('Баланс скорректирован на '+(delta>0?'+':'')+rub(delta));
-  }).catch(function(e){toast('Не удалось изменить баланс: '+e.message);var x=$('bago');if(x)x.disabled=false;}).then(function(){end();});
+  }).catch(function(e){toast('Не удалось изменить баланс: '+e.message+'. Если повторяете ту же операцию, не меняйте сумму и причину.');var x=$('bago');if(x)x.disabled=false;}).then(function(){end();});
 }
 
 function setPS(s){ paySeg=s; render(); if (s==='log') loadPayLog(); }
