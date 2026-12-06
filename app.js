@@ -719,11 +719,13 @@ function loadPayLog(force){
     try{ localStorage.setItem('bk72_paylog', JSON.stringify({k:S.monthLabel, t:payLogAt, l:payLog})); }catch(e){}
   }).catch(function(){}).then(function(){ payLogLoading=false; if (screen==='home'||screen==='pay') render(); });
 }
-function monthPay(){
+function monthPay(sel){
   var l=curPayLog(); if(!l||!S||!S.month) return null;
+  var branchName = (typeof sel==='number' && sel>=0) ? branches()[sel] : null;
   var n=new Date(S.month.year,S.month.monthIdx+1,0).getDate(), by=[], total=0, i;
   for(i=0;i<=n;i++) by.push(0);
   l.forEach(function(r){
+    if (branchName && r.branch!==branchName) return;
     var d=parseInt(String(r.date).slice(0,2),10), m=parseInt(String(r.date).slice(3,5),10), a=Number(r.amount)||0;
     if (m && m!==S.month.monthIdx+1) return;
     total+=a; if (d>=1 && d<=n) by[d]+=a;
@@ -883,7 +885,7 @@ function tile(ic, val, label, click, cls){
   return '<button class="tile'+(cls?' '+cls:'')+'" onclick="'+click+'">'+ic+'<b>'+val+'</b><span>'+label+'</span></button>';
 }
 function renderHome(){
-  var st=homeStats(hb), mp=monthPay(), nl=activeLeads().length, tk=homeTasks(hb);
+  var st=homeStats(hb), mp=monthPay(hb), nl=activeLeads().length, tk=homeTasks(hb);
   var names = hb>=0 ? [branches()[hb]] : branches();
   var h='<div class="content home"><div class="hero"><div class="hrow"><img class="wmimg light" src="assets/crew-wordmark-light.svg" alt="CREW">'+
     '<button class="ib dk" onclick="openSettings()" aria-label="Настройки">'+IC.gear+'</button></div>'+
@@ -1604,6 +1606,8 @@ var backTo='main';
 function openSettings(){ closeSheet(); if (screen!=='settings') backTo=(branchScreen(screen)||screen==='more'||screen==='leads')?screen:'main'; screen='settings'; render(); }
 function closeSettings(){ screen = (session || !S || !S.configured) ? (backTo||'main') : 'start'; render(); load(true); }
 function coachExit(){
+  var pending=queueCount();
+  if (pending) { alert('Нельзя выйти: '+pending+' '+plural(pending,'отметка ещё не отправлена','отметки ещё не отправлены','отметок ещё не отправлено')+'. Подключитесь к интернету и дождитесь синхронизации.'); return; }
   if (!confirm('Выйти из режима тренера на этом устройстве? Чтобы вернуться, понадобится ссылка от руководителя.')) return;
   try { ['bk72_role','bk72_apiUrl','bk72_key','bk72_data','bk72_session','bk72_queue','bk72_sending'].forEach(function(k){ localStorage.removeItem(k); }); } catch (e) {}
   location.replace(location.pathname);
