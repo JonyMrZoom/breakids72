@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2=".91" y2=".46">
+      <stop stop-color="#071946"/><stop offset=".47" stop-color="#0d358f"/>
+      <stop offset=".78" stop-color="#2665ff"/><stop offset="1" stop-color="#90ebff"/>
+    </linearGradient>
+    <radialGradient id="arc" cx=".43" cy="1" r=".79">
+      <stop stop-color="#1a62ff"/><stop offset=".5" stop-color="#07167a"/>
+      <stop offset=".77" stop-color="#4243e8"/><stop offset=".93" stop-color="#8b8bff"/>
+      <stop offset="1" stop-color="#f3dbff"/>
+    </radialGradient>
+    <linearGradient id="turn" x1=".09" y1=".82" x2=".96" y2=".16">
+      <stop stop-color="#020e44"/><stop offset=".45" stop-color="#1134bf"/>
+      <stop offset=".72" stop-color="#468bfe"/><stop offset=".94" stop-color="#8afffa"/>
+      <stop offset="1" stop-color="#e0ffff"/>
+    </linearGradient>
+    <linearGradient id="crest" x1=".3" y1=".01" x2=".55" y2=".89">
+      <stop stop-color="#05074c"/><stop offset=".4" stop-color="#1147e7"/>
+      <stop offset=".74" stop-color="#4290ff"/><stop offset=".92" stop-color="#94ebff"/>
+      <stop offset="1" stop-color="#edffff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".3" y1=".12" x2=".79" y2=".84">
+      <stop stop-color="#f4feff"/><stop offset=".19" stop-color="#64c9ff"/>
+      <stop offset=".44" stop-color="#3061ff"/><stop offset=".71" stop-color="#2b1fd1"/>
+      <stop offset="1" stop-color="#0c0951"/>
+    </linearGradient>
+    <linearGradient id="rim" x1=".45" y1=".83" x2=".64" y2=".05">
+      <stop stop-color="#1549eb"/><stop offset=".5" stop-color="#67adff"/>
+      <stop offset=".86" stop-color="#c4bfff"/><stop offset="1" stop-color="#ffeaff"/>
+    </linearGradient>
+    <linearGradient id="night">
+      <stop stop-color="#081741" stop-opacity=".9"/><stop offset=".35" stop-color="#0b237a" stop-opacity=".7"/>
+      <stop offset=".71" stop-color="#163aea" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H800V360H0z"/>
+  <path fill="url(#arc)" d="M45 360C375 337 413-111 668-28C852 32 495 225 507 360Z"/>
+  <path fill="url(#turn)" d="M126 360C454 290 487 41 659 19C718 12 758 42 731 109C711 157 573 305 585 360Z"/>
+  <path fill="url(#crest)" d="M39 360C430 321 529 209 624 101C691 25 756-18 716-51H843V405H39Z"/>
+  <path fill="url(#fold)" stroke="#cdffff" stroke-width="1.4" d="M252 389C467 333 643 218 700 97C744 5 689 4 645 24C719-19 782-2 778 73C774 157 659 298 590 389Z"/>
+  <path fill="url(#rim)" stroke="#f1faff" stroke-width="1.4" d="M330 372C597 313 709 210 838 68V393Z"/>
+  <path fill="url(#arc)" d="M523 380C690 311 771 232 816 162V380Z"/>
+  <path fill="url(#night)" d="M0 0H800V360H0z"/>
+</svg>
