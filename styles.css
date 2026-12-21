@@ -1337,3 +1337,84 @@ html body .home-aside .quick-card button.quick-action:active{transform:scale(.99
 
 /* The quick-access block is removed; its companion sidebar has no mobile content. */
 @media(max-width:699px){html body .home-aside{display:none!important;}}
+
+/* CREW 28 · attendance */
+#app .start .hello,.session-panel{
+  position:relative;isolation:isolate;overflow:hidden;border-radius:20px;
+  background:radial-gradient(ellipse at 105% 85%,#1757cb 0%,transparent 60%),linear-gradient(115deg,#101f3d,#142f66);
+  color:#fff;box-shadow:0 6px 18px rgba(23,49,93,.12)
+}
+#app .start .hello{padding:22px 18px;min-height:102px}
+#app .hello .who .dt{color:#cddfff}
+#app .hello .logo{box-shadow:0 0 0 1px #ffffff45}
+#app .hello .who .hi{color:white}
+#app .rhythm-art{position:absolute;right:-8%;bottom:-10%;width:86%;height:116%;color:#6acaff;opacity:.75;z-index:-1;pointer-events:none;mask-image:linear-gradient(90deg,transparent 15%,black 84%);-webkit-mask-image:linear-gradient(90deg,transparent 15%,black 84%)}
+#app .session-panel .rhythm-art{width:53%;height:110%;opacity:.2}
+#app .session-panel{padding:10px 15px 15px;margin:8px 0 11px;border-radius:17px}
+.session-head,.roll-total{display:flex;align-items:center;justify-content:space-between;gap:5px 10px;flex-wrap:wrap}
+#app .session-date,#app .sync-state{display:inline-flex;gap:5px;align-items:center;justify-content:center;cursor:pointer;border:0;color:white;background:transparent;padding:0;min-height:36px;font-size:13px;font-weight:650}
+#app .session-date svg{width:14px;height:14px;stroke:currentColor}
+#app .sync-state{font-size:11px;font-weight:550;color:#e8f4ff}
+.sync-state:before{content:"";width:7px;height:7px;border-radius:100%;background:#69edbd;box-shadow:0 0 0 3px #69edbd1c}
+.sync-state.wait:before{background:#ffd073}
+.sync-state.busy:before{background:#96deff}
+.sync-state.error:before{background:#ff897f}
+#app .sync-state.error{text-decoration:underline;text-underline-offset:3px}
+.roll-total{font-size:13px;margin:2px 0 10px;font-variant-numeric:tabular-nums}
+.roll-total strong{font-size:16px;font-weight:700;letter-spacing:-.025em;overflow-wrap:anywhere}
+.roll-total span{white-space:nowrap;color:#dfedff}
+.roll-total b{color:#fff;font-size:19px}
+.meter{height:5px;border-radius:8px;background:#ffffff32;overflow:hidden}
+.meter i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#55bbff,#80f0d8)}
+.roll-filters{display:grid;grid-template-columns:.83fr 1.06fr 1.56fr;background:#e5ebf5;border-radius:14px;padding:3px;gap:2px;margin:0 0 10px}
+#app .roll-filters button{appearance:none;padding:5px 2px;border:0;min-height:40px;background:transparent;color:#455573;font-size:clamp(11px,3.1vw,14px);font-weight:600;cursor:pointer;border-radius:11px;font-variant-numeric:tabular-nums}
+#app .roll-filters button[aria-pressed=true]{background:#fff;color:#104acb;box-shadow:0 2px 5px #16316714}
+.roll-filters b{margin-left:2px}
+.roll-empty{text-align:center;color:#536582;padding:26px 8px}
+#app.roll-call .chip span{display:block}
+#app.roll-call .chip:disabled{opacity:.52;cursor:default}
+#app.roll-call .chip.sel:not(:disabled){background:#1d59df;color:white;border-color:#1d59df;box-shadow:0 3px 9px #1d59df29}
+#app.roll-call .chip.sel:not(:disabled) span{color:#fff}
+#app.roll-call .mark{min-width:44px;min-height:44px;touch-action:manipulation}
+#app.roll-call .mark.on:not(.armed){background:#08795d;border-color:#08795d;color:white}
+#app.roll-call .mark.on:not(.armed) svg{stroke:white}
+#app.roll-call .mark:disabled{opacity:.48;cursor:default}
+#app.roll-call .card:has(.mark.on){border-color:#c0e3d9;background:linear-gradient(100deg,#fff 45%,#f1fbf7)}
+#app.roll-call .card{box-shadow:0 2px 6px #1c335708}
+#app.roll-call .gh{color:#52637e;letter-spacing:.055em}
+#app.roll-call .content{padding-bottom:calc(154px + env(safe-area-inset-bottom,0px))}
+#app .roll-filters button:focus-visible,#app .mark:focus-visible,#app .session-panel button:focus-visible{outline:3px solid #69bafa;outline-offset:2px}
+body .toast.undo-mark{display:flex;align-items:center;gap:12px;max-width:min(420px,calc(100vw - 78px));border-radius:16px;background:#12223f;padding:3px 10px 3px 15px;width:max-content;text-align:left;left:calc(50% - 16px)}
+.undo-mark span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.undo-mark button{color:#92ceff;background:none;border:0;pointer-events:auto;cursor:pointer;font-weight:700;min-height:44px;padding:5px}
+@media(min-width:700px){
+  #app:has(>.start),#app.coach-view{padding-left:0}
+  #app.coach-view>.content,#app.coach-view>.top{width:100%;max-width:1040px;margin-inline:auto}
+  #app .start .hello{padding:28px;min-height:128px}
+  .session-panel .roll-total strong{font-size:20px}
+  #app .session-panel{padding:12px 20px 18px}
+}
+@media(max-width:360px){
+  #app .session-panel{padding:8px 10px 12px}
+  #app .session-date{font-size:12px}
+  #app .sync-state{font-size:10px}
+  #app .start .hello{padding:15px 12px}
+}
+/* Short composited transitions. No animation on ordinary roster refresh. */
+@keyframes crewScene{from{opacity:.58;transform:translate3d(0,7px,0)}to{opacity:1;transform:none}}
+@keyframes crewLens{from{transform:translate3d(-110%,0,0)}to{transform:translate3d(110%,0,0)}}
+@keyframes crewTrace{from{stroke-dashoffset:490}to{stroke-dashoffset:0}}
+@keyframes crewTap{0%{transform:scale(.88)}55%{transform:scale(1.09)}100%{transform:none}}
+@keyframes crewBeat{50%{opacity:.45;transform:scale(.75)}}
+@media(prefers-reduced-motion:no-preference){
+  #app.enter-screen>.content{animation:crewScene .21s cubic-bezier(.2,.7,.3,1)}
+  #app.enter-screen :is(.hello,.session-panel)::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(112deg,transparent 36%,#a9edff24 49%,transparent 64%);animation:crewLens .64s ease-out both}
+  #app.enter-screen .rhythm-art path{stroke-dasharray:490;animation:crewTrace .69s cubic-bezier(.21,.72,.28,1) both}
+  #app .mark-pulse{animation:crewTap .23s ease-out}
+  #app .sync-state.busy:before{animation:crewBeat .9s ease-in-out infinite}
+  #app .roll-filters button:active{transform:scale(.97)}
+  body .undo-mark button:active{opacity:.65}
+}
+@media(prefers-reduced-motion:reduce){
+  #app *,#app *::before,#app *::after,.back *,.toast{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}

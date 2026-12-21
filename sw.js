@@ -5,7 +5,7 @@
 //
 // ВАЖНО: при любом изменении файлов из SHELL увеличивайте номер в CACHE (crew-v5, crew-v6, crew-v7, crew-v8, crew-v9, crew-v10 …).
 // Тогда новый кэш собирается целиком, а старый удаляется — файлы разных версий не смешиваются.
-var CACHE = 'crew-v27';
+var CACHE = 'crew-v28';
 var SHELL = [
   './', './index.html', './styles.css', './app.js', './manifest.json',
   './assets/design-tokens.css', './assets/crew-wordmark-blue.svg', './assets/crew-mark.svg', './assets/crew-wordmark.svg', './assets/crew-wordmark-light.svg', './assets/empty-state.svg',
@@ -20,8 +20,8 @@ self.addEventListener('install', function (e) {
 
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
-    var hadOld = keys.some(function (k) { return k !== CACHE; });
-    return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }))
+    var hadOld = keys.some(function (k) { return /^crew-v[0-9]+$/.test(k) && k !== CACHE; });
+    return Promise.all(keys.filter(function (k) { return /^crew-v[0-9]+$/.test(k) && k !== CACHE; }).map(function (k) { return caches.delete(k); }))
       .then(function () { return self.clients.claim(); })
       .then(function () { if (hadOld) notify(); });     // обновление: открытое приложение предложит «Обновить»
   }));

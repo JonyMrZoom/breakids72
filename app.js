@@ -170,6 +170,10 @@ function flush(){
     }
     function review(msg){
       failedAdd(it,msg); removeFirst();
+      if(it.action==='setAttendance' && it.context && S && it.context.scope===S.scope){
+        // Only a fresh server response can resolve a rejected offline write.
+        S.sig=''; lastSig=''; syncProblem='Отметка не подтверждена · обновить';
+      }
       toast('Сверьте запись в настройках. '+msg);
       return step();
     }
@@ -186,7 +190,7 @@ function flush(){
   return Promise.resolve().then(step).then(function(){
     flushing=false;
     if (retry){ retryDelay=Math.min(retryDelay*2,60000); kick(retryDelay); }
-    if (sent) toast('Отправлено в таблицу: '+sent);
+    if (sent && !failedGet().length) toast('Отправлено в таблицу: '+sent);
     if (branchScreen(screen)||screen==='more') render();
     if (!retry && !queueCount()){ lastSig=""; if(S) S.sig=""; return load(true); }
   }, function(e){ flushing=false; toast(e.message); });
@@ -403,16 +407,16 @@ function moneyNote(k){
 function money(n){ return n<0?'debt':(n>0?'ok':'zero'); }
 function srub(n){ return (n>0?'+':'')+rub(n); }
 function plural(n,a,b,c){ var m=n%10,h=n%100; return m===1&&h!==11?a:(m>=2&&m<=4&&(h<12||h>14)?b:c); }
-function toast(t){ var o=document.querySelector('.toast'); if(o) o.remove(); var e=document.createElement('div'); e.className='toast'; e.setAttribute('role','status'); e.setAttribute('aria-live','polite'); e.textContent=t; document.body.appendChild(e); setTimeout(function(){e.remove();},2800); }
+function toast(t){ clearUndo(); var o=document.querySelector('.toast'); if(o) o.remove(); var e=document.createElement('div'); e.className='toast'; e.setAttribute('role','status'); e.setAttribute('aria-live','polite'); e.textContent=t; document.body.appendChild(e); setTimeout(function(){e.remove();},2800); }
 function branches(){ return S && S.config ? S.config.branches : []; }
 function bname(){ return branches()[bi] || branches()[0]; }
 function B(){ return S && S.branches ? S.branches[bname()] : null; }
 function kid(id){ var b=B(); if(!b) return null; for (var i=0;i<b.kids.length;i++) if (b.kids[i].id===id) return b.kids[i]; return null; }
-function groups(b){ var order=[], map={}; b.kids.forEach(function(k){ if(!map[k.group]){ map[k.group]=[]; order.push(k.group); } map[k.group].push(k); }); return {order:order, map:map}; }
+function groups(b){ var order=[], map=Object.create(null); b.kids.forEach(function(k){ if(!map[k.group]){ map[k.group]=[]; order.push(k.group); } map[k.group].push(k); }); return {order:order, map:map}; }
 function curIso(){
   var b=B(), n=bname();
   if (!b || !b.dates.length) return today();
-  if (b.dates.some(function(d){ return d.iso===sel[n]; })) return sel[n];
+  if (b.dates.some(function(d){ return d.iso===sel[n] && !lockedDate(d.iso); })) return sel[n];
   var t=today(), best=b.dates[0].iso;
   b.dates.forEach(function(d){ if (d.iso<=t) best=d.iso; });
   return sel[n]=best;
@@ -426,20 +430,20 @@ function load(silent){
   if (silent && !isOnline()){ kick(0); return Promise.resolve(); }   // связи нет — не дёргаем сеть и не перерисовываем зря
   loading=true; var ep=epoch; if(!silent) render();
   return api('getAppData',[!!silent, (silent && S) ? (S.sig||'') : ''], silent ? 15000 : 25000).then(function(d){
-    loading=false; lastLoad=Date.now();
+    loading=false; loadErr=''; lastLoad=Date.now(); updateSync();
     if (d && d.unchanged){ if (/^\d{4}-\d{2}-\d{2}$/.test(d.today||'')) SERVER_TODAY=d.today; return; }
     if (S && (ep!==epoch || pending)) return;                // пока шёл запрос, на экране что-то изменилось — старый ответ не затираем
     var sig=JSON.stringify(d);
-    if (silent && sig===lastSig && S) return;               // ничего не изменилось — не перерисовываем
-    adopt(d); lastSig=sig;
+    if (silent && !syncProblem && sig===lastSig && S) return;               // ничего не изменилось — не перерисовываем
+    adopt(d); syncProblem=''; lastSig=sig;
     if (bi>=branches().length) bi=0;
     if (route()) return;
     render(); refreshSheet();
   }).catch(function(e){
     loading=false;
-    if (netErr(e) && S){ if (!silent) toast('Нет связи — работаю с сохранёнными данными'); render(); return; }   // офлайн — работаем на кеше
+    if (netErr(e) && S){ loadErr=e.message; if (!silent) toast('Нет связи — работаю с сохранёнными данными'); render(); return; }   // офлайн — работаем на кеше
     if (needKey){ screen='settings'; render(); toast(e.message); return; }   // сервер просит ключ — сразу в настройки
-    loadErr=e.message;
+    loadErr=e.message; updateSync();
     if(!silent){ render(); }
     toast(e.message);
   });
@@ -447,11 +451,13 @@ function load(silent){
 /** Куда попадаем после получения данных: стартовый экран только в день тренировки. */
 function route(){
   if (!S || !S.configured || screen==='settings' || screen==='leads') return false;
-  if (session && session.day !== today()){ session = null; sessionSave(); }   // наступил новый день — спросим заново
-  if (session && session.iso && branches().indexOf(session.branch)>=0){      // вернулись в тот же день — восстановим выбор
+  if (session && session.day !== today()){ resetRoster(); session = null; sessionSave(); }   // наступил новый день — спросим заново
+  if (session && branches().indexOf(session.branch)>=0){      // вернулись в тот же день — восстановим выбор
     bi = branches().indexOf(session.branch);
-    if (!sel[session.branch]) sel[session.branch] = session.iso;
+    if(!groupRestored){ gf=session.group||''; groupRestored=true; }
+    if (session.iso && !sel[session.branch]) sel[session.branch] = session.iso;
   }
+  if (session && branches().indexOf(session.branch)<0){ session=null;sessionSave();resetRoster(); }
   if (session) return false;
   if (screen==='start'){ fixPick(); render(); return true; }          // уже на стартовом экране: не сбрасываем выбор человека
   var tr = trainsToday();
@@ -472,20 +478,30 @@ function themeColor(){
 }
 var lastScreen=null;
 function render(){
-  var c=document.querySelector('.content'), y=(c && lastScreen===screen)?c.scrollTop:0;
+  var c=document.querySelector('.content'), y=(c && lastScreen===screen && !motionRequested)?c.scrollTop:0;
   var ae=document.activeElement, kq=(ae && ae.id==='q')?[ae.selectionStart,ae.selectionEnd]:null;
   renderInner();
-  var c2=document.querySelector('.content'); if (c2 && y) c2.scrollTop=y;
+  var c2=document.querySelector('.content'); if (c2) c2.scrollTop=y;
   if (kq){ var nq=$('q'); if (nq && document.activeElement!==nq){ nq.focus(); try{ nq.setSelectionRange(kq[0],kq[1]); }catch(e){} } }
-  lastScreen=screen;
+  if(screen!=='main') clearUndo();
+  var changed=lastScreen!==screen || motionRequested;
+  lastScreen=screen; motionRequested=false;
   decorate();
+  var root=$('app');
+  if(root && root.classList){
+    root.classList.toggle('coach-view',COACH); root.classList.toggle('roll-call',screen==='main' && !!S);
+    root.classList.remove('enter-screen');
+    if(changed) root.classList.add('enter-screen');
+  }
+  updateSync();
+
 }
 /** Общие штрихи после отрисовки: плашка «нет связи», иллюстрация пустого списка, доступность для клавиатуры. */
 function decorate(){
   var app=$('app'); if (!app) return;
   var old=app.querySelector('.netbar'); if (old) old.remove();
   var c=app.querySelector('.content'), qn=queueCount();
-  if (c && !app.querySelector('.home') && (!isOnline() || qn) && S && S.configured){
+  if (screen!=='main' && c && !app.querySelector('.home') && (!isOnline() || qn) && S && S.configured){
     var n=document.createElement('div'); n.className='netbar'; n.setAttribute('role','status');
     n.innerHTML=(isOnline()?'Отправляю накопленное…':'Нет связи. Отметки сохраняются на телефоне и уйдут сами.')+(qn?' <b>'+qn+' '+plural(qn,'запись ждёт','записи ждут','записей ждут')+'</b>':'');
     c.insertBefore(n,c.firstChild);
@@ -526,6 +542,7 @@ function renderInner(){
   }
   var c=document.querySelector('.content'), y=c?c.scrollTop:0, st=document.querySelector('.strip'), x=st?st.scrollLeft:null;
   var ae=document.activeElement, keepQ=(ae && ae.id==='q') ? [ae.selectionStart, ae.selectionEnd] : null;   // не терять поиск, пока человек печатает
+  if (S && B() && B().kids && gf && !B().kids.some(function(k){return k.group===gf;})) gf='';
   var tabs=tabsHtml();
   var h='<div class="top"><div class="row"><div class="logo"><img src="assets/crew-mark.svg" alt=""></div>'+
     '<div class="grow"><div class="title"><img class="wmimg" src="assets/crew-wordmark.svg" alt="CREW"></div><div class="sub">'+(S&&S.configured?esc(S.monthLabel)+(COACH?' · режим тренера':''):'не подключено')+'</div></div>'+
@@ -615,34 +632,72 @@ function fixCalendar(name){
 function leads(){ return (S && S.leads) ? S.leads.filter(function(l){ return l.status!==DONE; }) : []; }   // зачисленные из списка пропадают
 function activeLeads(){ return leads().filter(function(l){ return l.status!==DONE; }); }
 var DONE='Занимается';
-function setBranch(i){ bi=i; gf=''; if(!branchScreen(screen)||screen==='home') screen='main'; try{localStorage.setItem('bk72_branch',i);}catch(e){} var st=document.querySelector('.strip'); if(st) st.remove(); var c=document.querySelector('.content'); if(c) c.scrollTop=0; render(); }
+var motionRequested=false, attendanceMode='all', syncProblem='', groupRestored=false;
+function rememberClass(){
+  if(!S || !B() || B().error || !B().dates) return;
+  session={day:today(),branch:bname(),iso:curIso(),group:gf};
+  sessionSave();
+}
+function resetRoster(){
+  groupRestored=true;
+  q=''; gf=''; attendanceMode='all'; sortMode='sheet'; showSort=false; motionRequested=true;
+  setArmed(null); clearUndo();
+}
+function setBranch(i){ bi=i; resetRoster(); rememberClass(); if(!branchScreen(screen)||screen==='home') screen='main'; try{localStorage.setItem('bk72_branch',i);}catch(e){} var st=document.querySelector('.strip'); if(st) st.remove(); var c=document.querySelector('.content'); if(c) c.scrollTop=0; render(); }
 
+function roster(b){return gf ? b.kids.filter(function(k){return k.group===gf;}) : b.kids;}
+function lockedDate(iso){return COACH && (iso>today() || iso<coachMin());}
 function strip(b){
   if (!b.dates.length) return '<div class="err">В таблице нет дат тренировок (строка 2, начиная со столбца K).</div>';
-  var s=curIso(), t=today();
+  var s=curIso(), t=today(), visibleKids=roster(b);
   return '<div class="strip">'+b.dates.map(function(d){
-    var n=b.kids.filter(function(k){ return k.attendance[d.iso]; }).length;
-    return '<div class="chip'+(d.iso===s?' sel':'')+(d.iso===t?' today':'')+'" onclick="pickDate(\''+d.iso+'\')"><div class="dw">'+d.dow+'</div><div class="dd">'+d.label.slice(0,2)+'</div><div class="ct">'+(n||'–')+'</div></div>';
+    var n=visibleKids.filter(function(k){return k.attendance[d.iso];}).length;
+    return '<button type="button" class="chip'+(d.iso===s?' sel':'')+(d.iso===t?' today':'')+'" aria-pressed="'+(d.iso===s)+'" '+
+      (lockedDate(d.iso)?'disabled':'onclick="pickDate(\''+d.iso+'\')"')+'><span class="dw">'+d.dow+'</span><span class="dd">'+d.label.slice(0,2)+'</span><span class="ct">'+(n||'–')+'</span></button>';
   }).join('')+'</div>';
 }
-function pickDate(iso){ sel[bname()]=iso; render(); }
+function pickDate(iso){
+  if(lockedDate(iso)) return;
+  sel[bname()]=iso; q=''; attendanceMode='all'; clearUndo(); setArmed(null); rememberClass(); motionRequested=true; render();
+}
+function setAttendanceMode(mode){
+  attendanceMode=mode; q=''; sortMode='sheet'; render();
+}
+function inspectSync(){
+  if(syncProblem || loadErr){if(isOnline())load(false);else toast('Проверьте соединение');}
+  else openSettings();
+}
+function updateSync(){
+  if(!document.getElementById)return;
+  var el=$('sync-state'); if(!el) return;
+  var n=queueCount(), busy=sending.length, bad=failedGet().length;
+  var type='ok', msg='Все отметки сохранены';
+  if(syncProblem || bad){ type='error'; msg=syncProblem || 'Требуют сверки: '+bad; }
+  else if(needKey){type='error';msg='Проверьте доступ';}
+  else if(n || !isOnline()){type='wait'; msg=(!isOnline()?'Нет сети':'В очереди')+(n?' · '+n+' на устройстве':'');}
+  else if(busy || flushing){type='busy';msg='Сохраняем'+(busy?' · '+busy:'…');}
+  else if(loadErr){type='error';msg='Сбой связи · обновить';}
+  else if(!S || !S.scope || loading){type='busy';msg='Проверяем связь…';}
+  el.className='sync-state '+type;
+  el.textContent=msg;
+}
 function summary(b){
-  var s=curIso(), d=new Date(s+'T12:00:00'), n=b.kids.filter(function(k){ return k.attendance[s]; }).length;
-  var mark = s===today() ? '<span class="tag g">сегодня</span>' : (s>today() ? '<span class="tag f">ещё не прошла</span>' : '<span class="tag w">другой день</span>');
-  var qn = queueCount();
-  if (!isOnline() || qn) mark += '<span class="tag off">'+(isOnline()?'':'офлайн')+(qn?(isOnline()?'':' · ')+qn+' ждут':'')+'</span>';
-  return (qn?'<div class="sync-note" role="status">'+(isOnline()?'Синхронизация: ':'Нет связи. Записи сохранены на устройстве: ')+qn+' '+plural(qn,'запись ожидает','записи ожидают','записей ожидают')+' отправки.</div>':'')+
-    '<div class="summary">'+
-    '<button class="datebtn" onclick="openStart(bi)" aria-label="Сменить филиал или дату">'+DOW[d.getDay()].toLowerCase()+', '+d.getDate()+' '+GEN[d.getMonth()]+IC.down+'</button>'+
-    mark+'<span class="came">Отмечено <b>'+n+'</b> из '+b.kids.length+'</span></div>'+
-    (s<=today()&&b.kids.length?'<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="'+b.kids.length+'" aria-valuenow="'+n+'"><i style="width:'+Math.round(n/b.kids.length*100)+'%"></i></div>':'');
+  var s=curIso(), all=roster(b), n=all.filter(function(k){return k.attendance[s];}).length;
+  var total=all.length, percent=total?Math.round(n/total*100):0;
+  var choices=[['all','Все',total],['in','Пришли',n],['out','Не отмечены',total-n]];
+  return '<section class="session-panel">'+rhythmArt()+'<div class="session-head"><button class="session-date" onclick="openStart(bi)">'+
+    (s===today()?'Сегодня':s===addDays(today(),-1)?'Вчера':s>today()?'Впереди':'Прошедшее')+' · '+esc(lbl(s))+IC.down+'</button>'+
+    '<button id="sync-state" class="sync-state" onclick="inspectSync()" aria-live="polite"></button></div>'+
+    '<div class="roll-total"><strong>'+esc(gf||'Все группы')+'</strong><span>Отмечено <b>'+n+'</b> из '+total+'</span></div>'+
+    '<div class="meter" role="progressbar" aria-label="Посещаемость" aria-valuemin="0" aria-valuemax="'+total+'" aria-valuenow="'+n+'"><i style="width:'+percent+'%"></i></div></section>'+
+    '<div class="roll-filters">'+choices.map(function(x){return '<button aria-pressed="'+(attendanceMode===x[0])+'" onclick="setAttendanceMode(\''+x[0]+'\')">'+x[1]+' <b>'+x[2]+'</b></button>';}).join('')+'</div>';
 }
 var AWAY = 4;                       // столько пропущенных подряд = «давно не было»
 var sortMode = 'sheet';          // по умолчанию порядок спокойный, никто не «прыгает»
 var showSort = false;            // переключатель порядка открывается по кнопке и не занимает строку постоянно
 function toggleSort(){ showSort=!showSort; render(); }
 var SORTNAME = {sheet:'', visits:'по посещаемости', debt:'только долги'};
-function setSort(m){ sortMode=m; showSort=false; render(); }   // режим не запоминается: после перезапуска — снова обычный порядок
+function setSort(m){ if(m==='debt') attendanceMode='all'; sortMode=m; showSort=false; render(); }   // режим не запоминается: после перезапуска — снова обычный порядок
 function away(k){ return (k.missed||0) >= AWAY; }
 function sortKids(a){
   if (sortMode!=='visits') return a;
@@ -654,8 +709,8 @@ function kidCard(k, s){
     '<div class="meta"><span class="pill miss">ждёт отправки в таблицу</span></div></div></div>';
   return '<div class="card" data-n="'+esc(k.name.toLowerCase())+'"><div class="main"'+(COACH?'':' onclick="openKid(\''+k.id+'\')"')+'><div class="nm">'+esc(k.name)+'</div>'+
     '<div class="meta"><span class="pill v">'+k.visits+' зан.</span>'+(COACH?'':'<span class="pill '+money(k.remainder)+'">'+srub(k.remainder)+'</span>')+
-    (away(k)?'<span class="pill miss">'+k.missed+' '+plural(k.missed,'пропуск','пропуска','пропусков')+' подряд</span>':'')+'</div></div>'+
-    '<button class="mark'+(on?' on':'')+(future&&!on?' future':'')+(on&&isArmed(k.id,s)?' armed':'')+'" data-k="'+esc(markKey(k.id,s))+'" onclick="toggle(\''+k.id+'\',\''+s+'\')" aria-label="'+(on?'Снять отметку (нажать дважды)':'Отметить')+'">'+(isArmed(k.id,s)?IC.x:IC.check)+'</button></div>';
+    (away(k)&&!on?'<span class="pill miss">'+k.missed+' '+plural(k.missed,'пропуск','пропуска','пропусков')+' подряд</span>':'')+'</div></div>'+
+    '<button '+(lockedDate(s)||future?'disabled ':'')+'aria-pressed="'+on+'" class="mark'+(on?' on':'')+(future&&!on?' future':'')+(on&&isArmed(k.id,s)?' armed':'')+'" data-k="'+esc(markKey(k.id,s))+'" onclick="toggle(\''+k.id+'\',\''+s+'\')" aria-label="'+(on?'Снять отметку (нажать дважды)':'Отметить')+' · '+esc(k.name)+'">'+(isArmed(k.id,s)?IC.x:IC.check)+'</button></div>';
 }
 /** Выбор группы: «Все группы» + по одной кнопке на группу. Показывается, только если групп больше одной. */
 function gchips(kids){
@@ -667,12 +722,18 @@ function gchips(kids){
     g.map(function(n){ return '<option value="'+esc(n)+'"'+(gf===n?' selected':'')+'>'+esc(n)+'</option>'; }).join('')+
     '</select></label>';
 }
-function setGF(n){ gf=n; render(); }
+function setGF(n){
+  gf=n; q=''; attendanceMode='all';
+  if(screen==='main') rememberClass();
+  render();
+}
 function list(b){
+  if (COACH && lockedDate(curIso())) return '<div class="roll-empty">В этом филиале нет занятия за сегодня или вчера. Выберите другой филиал.</div>';
   if (!b.kids.length) return COACH ? '<div class="empty"><h3>Пока нет детей</h3>В этом филиале ещё нет учеников.</div>' : '<div class="empty"><h3>Пока нет детей</h3>Добавьте первого на вкладке «Ученики».<button class="btn p" style="max-width:260px;margin:16px auto 0" onclick="go(\'kids\')">Открыть «Ученики»</button></div>';
   var s=curIso();
-  var pool=gf?b.kids.filter(function(k){ return k.group===gf; }):b.kids;
-  var act=pool.filter(function(k){ return !away(k); }), gone=pool.filter(away);
+  var full=roster(b);
+  var pool=full.filter(function(k){return attendanceMode==='all'||!!k.attendance[s]===(attendanceMode==='in');});
+  var act=pool;
   var debts=pool.filter(function(k){ return k.remainder<0; });
   var h='<div class="filterrow">'+gchips(b.kids)+
       '<button class="sortbtn'+(sortMode!=='sheet'?' on':'')+(showSort?' open':'')+'" onclick="toggleSort()" aria-expanded="'+(showSort?'true':'false')+'" aria-label="Порядок списка">'+
@@ -687,31 +748,21 @@ function list(b){
     return h+'<div class="grp"><div class="gh"><span>Должники</span><span>'+rub(-total)+'</span></div>'+
       dk.map(function(k){ return kidCard(k,s); }).join('')+'</div>';
   }
-  var g=groups({kids:act});
+  if(!act.length) return h+'<div class="roll-empty">'+(attendanceMode==='out'?'Все отмечены':'Пока никто не отмечен')+'</div>';
+  h+='<div id="no-matches" class="roll-empty" hidden>Никого не нашли. Проверьте имя или группу.</div>';
+  var g=groups({kids:act}), totals=groups({kids:full});
   h+=g.order.map(function(name){
     var kk=sortKids(g.map[name]);
-    var came=kk.filter(function(k){ return k.attendance[s]; }).length;
-    return '<div class="grp"><div class="gh"><span>'+esc(name)+'</span><span>'+came+' / '+kk.length+'</span></div>'+
+    var came=totals.map[name].filter(function(k){return k.attendance[s];}).length;
+    return '<div class="grp"><div class="gh"><span>'+esc(name)+'</span><span>'+came+' / '+totals.map[name].length+'</span></div>'+
       kk.map(function(k){ return kidCard(k,s); }).join('')+'</div>';
   }).join('');
-  if (gone.length){
-    var gk=gone.slice().sort(function(x,y){ return (y.missed-x.missed) || x.name.localeCompare(y.name,'ru'); });
-    h+='<div class="grp away"><div class="gh"><span>Давно не было</span><span>'+gone.length+'</span></div>'+
-      '<div class="hint" style="padding:0 2px 8px">Пропустили '+AWAY+' тренировки подряд и больше — это примерно две недели.</div>'+
-      gk.map(function(k){
-        return '<div class="card" data-n="'+esc(k.name.toLowerCase())+'"><div class="main"'+(COACH?'':' onclick="openKid(\''+k.id+'\')"')+'><div class="nm">'+esc(k.name)+'</div>'+
-          '<div class="meta"><span class="pill miss">'+k.missed+' подряд</span>'+
-          '<span class="pill v">'+(k.lastVisit?('был '+lbl(k.lastVisit)):'не был')+'</span>'+
-          (COACH?'':'<span class="pill '+money(k.remainder)+'">'+srub(k.remainder)+'</span>')+
-          '<span class="pill grp">'+esc(k.group)+'</span></div></div>'+
-          '<button class="mark'+(k.attendance[s]?' on':'')+(k.attendance[s]&&isArmed(k.id,s)?' armed':'')+'" data-k="'+esc(markKey(k.id,s))+'" onclick="toggle(\''+k.id+'\',\''+s+'\')" aria-label="'+(k.attendance[s]?'Снять отметку (нажать дважды)':'Отметить')+'">'+(isArmed(k.id,s)?IC.x:IC.check)+'</button></div>';
-      }).join('')+'</div>';
-  }
   return h;
 }
 function filter(){
   var v=q.trim().toLowerCase();
   document.querySelectorAll('.card[data-n]').forEach(function(e){ e.hidden = !!v && e.getAttribute('data-n').indexOf(v)<0; });
+  var empty=$('no-matches'); if(empty) empty.hidden=!v || !!document.querySelector('.card[data-n]:not([hidden])');
   document.querySelectorAll('.grp').forEach(function(g){ g.hidden = !!v && !g.querySelector('.card:not([hidden])'); });
 }
 
@@ -743,7 +794,7 @@ function navHtml(active){
 }
 function go(s){
   if (COACH && s!=='main' && s!=='start') s='main';           // тренеру доступны только отметки
-  closeSheet(); if (screen!==s) q='';
+  closeSheet(); if (screen!==s){q=''; clearUndo();}
   screen=s; render();
   if (s==='home'||s==='pay') loadPayLog();
 }
@@ -792,7 +843,7 @@ function monthPay(sel){
 
 // --- Главная ---
 function setHB(i){ hb=i; render(); }
-function homeGo(s){ if (hb>=0){ bi=hb; try{localStorage.setItem('bk72_branch',bi);}catch(e){} } go(s); }
+function homeGo(s){ if (hb>=0){ bi=hb; resetRoster(); rememberClass(); try{localStorage.setItem('bk72_branch',bi);}catch(e){} } go(s); }
 var GOES_DAYS = 28;                 // «ходит» = был хотя бы раз за последние 4 недели
 /** Ходит ли ребёнок: была отметка за последние 4 недели (этот месяц + прошлый из архива). */
 function goes(k){
@@ -932,7 +983,7 @@ function upcoming(sel){
   out.sort(function(x,y){ return x.iso<y.iso?-1:(x.iso>y.iso?1:x.bi-y.bi); });
   return out;
 }
-function goTrain(i, iso){ bi=i; try{localStorage.setItem('bk72_branch',i);}catch(e){} sel[bname()]=iso; q=''; screen='main'; render(); }
+function goTrain(i, iso){ bi=i; resetRoster(); try{localStorage.setItem('bk72_branch',i);}catch(e){} sel[bname()]=iso; rememberClass(); q=''; screen='main'; render(); }
 function alertsHtml(names){
   return (updateReady?'<div class="banner"><span>Вышла новая версия приложения.</span><button onclick="location.reload()">Обновить</button></div>':'')+
     (S.transition?'<div class="banner"><span>Смена месяца не завершилась (сбой связи с Google). Отметки сохранены в архиве.</span><button onclick="newMonth(true)">Завершить</button></div>':(monthBehind()?('<div class="banner"><span>Начался новый месяц, а таблица ещё за <b>'+esc(S.monthLabel)+'</b>.</span><button onclick="newMonth()">Открыть новый месяц</button></div>'):''))+
@@ -1362,6 +1413,13 @@ function humanDate(iso){
   var d = new Date(iso+'T12:00:00');
   return DOW[d.getDay()].toLowerCase()+', '+d.getDate()+' '+GEN[d.getMonth()];
 }
+function rhythmArt(){
+  var paths='';
+  for(var i=0;i<13;i++){
+    paths+='<path d="M-15 '+(76+i*2)+' C94 '+(80-i*5)+' 105 '+(8+i*8)+' 179 '+(53+i*3)+' S270 '+(-30+i*7)+' 365 '+(23+i*4)+'" />';
+  }
+  return '<svg class="rhythm-art" viewBox="0 0 340 112" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3">'+paths+'</svg>';
+}
 function renderStart(){
   var list = branches().map(function(n,i){
     var b = S.branches[n] || {};
@@ -1394,7 +1452,7 @@ function renderStart(){
   startFresh = false;                                   // анимация играет один раз, при открытии
   $('app').innerHTML =
     '<div class="start'+anim+'">'+
-      '<div class="hello"><img class="logo" src="assets/crew-mark.svg" alt="">'+
+      '<div class="hello">'+rhythmArt()+'<img class="logo" src="assets/crew-mark.svg" alt="">'+
         '<div class="who"><div class="hi">'+esc(greet())+'</div><div class="dt">'+esc(humanDate(today()))+'</div></div></div>'+
       '<h1>Тренировка</h1>'+
       '<p class="lead">Подтвердите адрес и дату — отметки запишутся именно в этот день.</p>'+
@@ -1416,14 +1474,14 @@ function pickBranch(i){ pick.bi=i; pick.iso=suggestIso(i); render(); }
 function pickDay(iso){ pick.iso=iso; render(); }
 function startGo(){
   if (!pick.iso) return;
-  bi = pick.bi; try{ localStorage.setItem('bk72_branch', bi); }catch(e){}
+  resetRoster(); bi = pick.bi; try{ localStorage.setItem('bk72_branch', bi); }catch(e){}
   sel[bname()] = pick.iso;
   session = { branch: bname(), iso: pick.iso, day: today() }; sessionSave();
   screen = 'main'; q=''; render();
 }
 /** «Пропустить» — просто посмотреть список, добавить ребёнка, принять оплату. */
 function skipStart(){
-  bi = pick.bi; try{ localStorage.setItem('bk72_branch', bi); }catch(e){}
+  resetRoster(); bi = pick.bi; try{ localStorage.setItem('bk72_branch', bi); }catch(e){}
   if (pick.iso) sel[bname()] = pick.iso;
   session = { branch: bname(), iso: pick.iso, day: today(), skipped: true }; sessionSave();
   screen = 'main'; q=''; render();
@@ -1445,38 +1503,74 @@ function setArmed(key){
   armTimer=setTimeout(function(){ if (armed && armed.key===key){ setArmed(null); if (branchScreen(screen)) render(); } }, ARM_MS);
   try{ if (navigator.vibrate) navigator.vibrate(15); }catch(e){}
 }
-function toggle(id, iso){
+var undoMark=null, markStates=Object.create(null);
+function clearUndo(){
+  var el=$('undo-mark'); if(el) el.remove(); undoMark=null;
+}
+function offerUndo(k,branch,iso){
+  var prior=document.querySelector('.toast'); if(prior) prior.remove();
+  clearUndo();
+  var action=undoMark={id:k.id,branch:branch,iso:iso,scope:S.scope};
+  var e=document.createElement('div');e.id='undo-mark';e.className='toast undo-mark';
+  e.setAttribute('role','status');
+  e.innerHTML='<span>'+esc(k.name)+' · отметка</span><button onclick="undoLastMark()">Отменить</button>';
+  document.body.appendChild(e);
+  setTimeout(function(){ if(undoMark===action)clearUndo(); },5000);
+}
+function undoLastMark(){
+  var a=undoMark; clearUndo();
+  if(!a || a.scope!==S.scope || a.branch!==bname() || !kid(a.id) || !kid(a.id).attendance[a.iso]) return;
+  toggle(a.id,a.iso,true);
+}
+function applyMark(k,iso,val){
+  if(!!k.attendance[iso]===val) return;
+  if(val) k.attendance[iso]=true; else delete k.attendance[iso];
+  k.visits+=val?1:-1; k.remainder=k.balance-k.visits*k.price;
+}
+function toggle(id, iso, undo){
   var k=kid(id); if(!k) return;
   var key=markKey(id,iso), now=Date.now();
   if (k.attendance[iso]){                                   // снятие отметки
-    if (lastAdd[key] && now-lastAdd[key]<GUARD_MS) return;
+    if (!undo && lastAdd[key] && now-lastAdd[key]<GUARD_MS) return;
     if (COACH && iso<coachMin()){ toast('В режиме тренера можно менять только сегодня и вчера'); return; }
-    if (!isArmed(id,iso)){ setArmed(key); render(); toast('Ещё раз — чтобы снять'); return; }
+    if (!undo && !isArmed(id,iso)){ setArmed(key); render(); toast('Ещё раз — чтобы снять'); return; }
     setArmed(null);
   } else {
     if (iso>today()){ toast('Тренировка ещё не прошла — отметим в этот день'); return; }
     if (COACH && iso<coachMin()){ toast('В режиме тренера можно отмечать только сегодня и вчера'); return; }
     lastAdd[key]=now;
   }
-  var val=!k.attendance[iso], branch=bname();
-  if (val) k.attendance[iso]=true; else delete k.attendance[iso];
-  k.visits+=val?1:-1; k.remainder=k.balance-k.visits*k.price;
+  var val=!k.attendance[iso], branch=bname(), scope=S.scope;
+  var token=JSON.stringify([scope,branch,id,iso]);
+  var state=markStates[token] || (markStates[token]={accepted:!val,count:0});
+  state.count++;
+  applyMark(k,iso,val);
   begin(); busyKid[id]=(busyKid[id]||0)+1;
+  var result=send('setAttendance',[branch,id,iso,val]);
   render(); refreshSheet();
-  send('setAttendance',[branch,id,iso,val]).then(function(r){
-    if (r && r.queued){ cacheSave(S); return; }
-    var kk=kid(id);
-    // пока по этому ребёнку летят другие запросы, цифры сервера устарели — их применит последний ответ
-    if (kk && r && r.visits!==undefined && r.balance!==undefined && busyKid[id]<=1){
-      var changed = kk.visits!==r.visits || kk.remainder!==r.remainder || kk.balance!==r.balance || kk.price!==r.price;
+  if(val && screen==='main' && !sheetKey) offerUndo(k,branch,iso); else clearUndo();
+  var target=Array.prototype.find.call(document.querySelectorAll('[data-k]'),function(e){return e.getAttribute('data-k')===key;});
+  if(target && target.classList) target.classList.add('mark-pulse');
+  function settle(r,error){
+    if(!error) state.accepted=val;
+    state.count--; busyKid[id]--; end();
+    if(!state.count) delete markStates[token];
+    var b=S && S.scope===scope && S.branches[branch];
+    var kk=b && b.kids && b.kids.find(function(child){return child.id===id;});
+    if(error){
+      if(kk && !state.count) applyMark(kk,iso,state.accepted);
+      syncProblem='Ошибка отметки · обновить';
+      if(S) S.sig=''; lastSig='';
+      toast(branch+' · '+k.name+' · '+lbl(iso)+' — не сохранено. '+error.message);
+    } else if(kk && !busyKid[id] && r && r.balance!==undefined && r.visits!==undefined){
       kk.visits=r.visits; kk.remainder=r.remainder; kk.balance=r.balance; kk.price=r.price;
-      if (changed){ render(); refreshSheet(); }
     }
-    cacheSave(S);
-  }).catch(function(e){
-    var kk=kid(id); if(kk){ if(val) delete kk.attendance[iso]; else kk.attendance[iso]=true; kk.visits+=val?-1:1; kk.remainder=kk.balance-kk.visits*kk.price; }
-    cacheSave(S); render(); refreshSheet(); toast('Не сохранилось: '+e.message);
-  }).then(function(){ busyKid[id]=Math.max(0,(busyKid[id]||1)-1); end(); });
+    if(S)cacheSave(S);
+    if(error || (r && r.balance!==undefined)){render(); refreshSheet();}
+    updateSync();
+    if(!pending && !sending.length && queueCount() && isOnline()) kick(0);
+  }
+  return result.then(function(r){settle(r,null);},function(e){settle(null,e);});
 }
 
 // ======== нижний лист ========
