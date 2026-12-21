@@ -51,15 +51,16 @@ html body, button, input, select, textarea {
 #app .orbit,#app .rhythm-art { display:none }
 #app :is(.income-panel,.hello,.session-panel,.debt-total)::before {
   content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
-  background:linear-gradient(90deg,#0a205d 0%,transparent 56%),
+  background:linear-gradient(90deg,#0a205d 0%,#0a205d70 43%,transparent 76%),
+             radial-gradient(ellipse 76% 52% at 20% 20%,#081c57 0%,#081c57a8 65%,transparent),
              url("assets/tide.svg") right center/min(100%,660px) 100% no-repeat;
   box-shadow:inset 0 1px 1px #ffffff38;
 }
-#app .session-panel::before,#app .debt-total::before { opacity:.47 }
+#app .session-panel::before,#app .debt-total::before { opacity:.36 }
 #app .income-panel strong {
   font-weight:680; letter-spacing:-.047em; text-shadow:0 2px 10px #04153c55;
 }
-#app .income-caption,#app .debt-total span { color:#ebf2ff; font-weight:550 }
+#app .income-caption,#app .debt-total span { color:#fff; text-shadow:0 1px 4px #06183c9e; font-weight:550 }
 #app .income-link,#app .debt-total>b {
   border:1px solid #ffffff45; background:#ffffff21; box-shadow:inset 0 1px #ffffff16;
   font-weight:600; letter-spacing:-.01em;
@@ -86,12 +87,27 @@ html body, button, input, select, textarea {
 #app .overview .text-action { font-weight:600 }
 #app .overview .up-list { gap:4px }
 #app .overview .up,#app .overview .branch-row { background:transparent; border-radius:16px }
-#app .overview .up+.up:not(.today) { box-shadow:0 -1px #1b356513 }
+#app .overview .up { padding-block:7px; min-height:56px }
+#app .overview .up-date { border:0 }
+#app .overview .up-date span { width:100%; overflow-wrap:anywhere }
+@media(max-width:699px) {
+  #app .overview .home-section-head { margin:0 0 8px }
+  #app .overview .home-schedule { padding-block:13px }
+  #app .overview .up+.up:not(.today) {
+    background-image:linear-gradient(#14265412,#14265412);
+    background-size:calc(100% - 115px) 1px; background-position:right 10px top; background-repeat:no-repeat;
+  }
+}
+@media(min-width:700px) {
+  #app .overview .up-list { gap:8px }
+  #app .overview .up { background:#f6f8fc; min-height:65px }
+  #app .overview .up:not(.today) .up-date span { background:#fff; box-shadow:var(--lift) }
+}
 #app .overview .up.today,#app .overview .branch-row.active {
   background:linear-gradient(110deg,#e4f1ff,#edf5ff); box-shadow:none; color:var(--accent-ink);
 }
 #app .overview .up-date span {
-  background:#f0f3f9; color:#444e63; border-radius:11px; padding:7px 8px;
+  background:#f0f3f9; color:#444e63; border-radius:11px; padding:5px 4px;
   text-align:center; letter-spacing:-.015em; font-weight:630;
 }
 #app .overview .today .up-date span { background:var(--blue); color:white }
@@ -122,6 +138,10 @@ html body, button, input, select, textarea {
   background-color:#ffffffeb; border-color:#dce3ef; border-radius:15px;
 }
 #app .mark { border-radius:50% }
+#app.roll-call .mark:not(.on):not(.join) { border:2px solid #a8b7cb; background:#f8fbff }
+#app .gh { color:#536178 }
+#app :is(.finance,.directory) .seg button { border-color:transparent; background:transparent }
+#app :is(.finance,.directory) .seg button.on { background:white }
 #app.roll-call .mark.on:not(.armed) {
   background:linear-gradient(#0d9469,#087954); border-color:#087954; box-shadow:0 3px 9px #067d5224;
 }
@@ -169,7 +189,10 @@ body :is(#app,#bk) :is(.btn.p,.fab,.mini-btn),#app.roll-call .chip.sel:not(:disa
 @media(max-width:365px) {
   #app nav.bar { left:4px; right:4px; padding:4px }
   #app nav.bar button { font-size:9.5px }
-  #app .metric { border-radius:15px }
+  #app .metric { border-radius:15px; padding-inline:5px }
+  #app .metric small { letter-spacing:-.025em }
+  #app .income-caption { font-size:12px }
+  #app .income-panel::before { background-size:auto,auto,91% 100% }
 }
 @media(min-width:700px) {
   #app nav.bar { background:linear-gradient(150deg,#fffffff2,#ffffffad); border-width:0 1px 0 0 }
