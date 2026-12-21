@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none';form-action 'none';object-src 'none'">
+<title>CREW · Проверка экранов на вымышленных данных</title>
+<style>
+body{margin:0;background:#dbe2ed;font:14px system-ui;color:#172446}
+header{display:flex;align-items:center;gap:8px;padding:10px;flex-wrap:wrap;justify-content:center}
+button{border:none;background:white;border-radius:12px;cursor:pointer;padding:8px}
+iframe{max-width:100%;margin:auto;border:0;display:block;background:white;box-shadow:0 10px 35px #1c38522b}
+</style>
+<header>Тестовые данные · без связи с таблицей
+<button onclick="view.width=320">320</button><button onclick="view.width=390">390</button><button onclick="view.width=1024">1024</button><button onclick="view.width=1440">1440</button></header>
+<iframe id="view" sandbox="allow-scripts" title="Макет приложения" width="390" height="844"></iframe>
+<template id="fixture">
+<base href="../">
+<link rel="stylesheet" href="assets/design-tokens.css">
+<link rel="stylesheet" href="styles.css">
+<div id="app"></div>
+<script>
+const localStorage={getItem(){return null},setItem(){},removeItem(){}};
+</script>
+<script src="app.js"></script>
+<script>
+const day='2026-12-21';
+function sample(name,id,remainder){
+  return {name,id,group:'Младшие',remainder,price:550,balance:remainder+1100,visits:2,attendance:{'2026-12-07':true,'2026-12-14':true}};
+}
+function site(kids,days){return {kids,dates:days.map(n=>({iso:'2026-12-'+n}))}}
+adopt({scope:'fixture',configured:true,today:day,monthLabel:'Декабрь 2026',month:{year:2026,monthIdx:11},
+ config:{branches:['Центр','Юг'],abonPrice:550,singlePrice:650},
+ branches:{'Центр':site([sample('Алексей Примеров','a',3300),sample('Мария Тестова','b',0)],[21,23,25]),
+ 'Юг':site([sample('Саша Образцов','c',-550),sample('Максим Примеров','d',-1100)],[22,24])}});
+payLog=[{kind:'payment',date:'01.12.2026',name:'Алексей Примеров',branch:'Центр',amount:4400,type:'Абонемент'},
+{kind:'payment',date:'03.12.2026',name:'Мария Тестова',branch:'Центр',amount:1100,type:'Абонемент'},
+{kind:'payment',date:'06.12.2026',name:'Саша Образцов',branch:'Юг',amount:550,type:'Разовое'}];
+go('home');
+</script>
+</template>
+<script>
+const view=document.getElementById('view');
+view.srcdoc='<!doctype html><html lang="ru"><meta charset="utf-8">'+document.getElementById('fixture').innerHTML;
+</script>
+</html>

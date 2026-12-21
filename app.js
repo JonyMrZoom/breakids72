@@ -318,6 +318,14 @@ function normalize(d){
 function adopt(d){
   if (d && d.configured && (!d.branches || !d.config || !d.month)) throw mkErr('Сервер вернул неполные данные — попробуйте обновить', 'transient');
   if (d && /^\d{4}-\d{2}-\d{2}$/.test(d.today||'')) SERVER_TODAY=d.today;
+  if(S && d.configured && S.configured){
+    var old=branches(), next=d.config.branches;
+    function remap(i){return i<0?-1:next.indexOf(old[i]);}
+    hb=remap(hb); payBranch=remap(payBranch); kidsBranch=remap(kidsBranch);
+    if(S.scope!==d.scope || (detailBranch!==null && next.indexOf(detailBranch)<0)){
+      closeSheet(); payLog=null; payLogAt=0; kidLog={}; kidsGroup='';
+    }
+  }
   normalize(d); applyQueue(d);
   epoch++; S=d; cacheSave(d);
   return d;
@@ -409,7 +417,48 @@ function srub(n){ return (n>0?'+':'')+rub(n); }
 function plural(n,a,b,c){ var m=n%10,h=n%100; return m===1&&h!==11?a:(m>=2&&m<=4&&(h<12||h>14)?b:c); }
 function toast(t){ clearUndo(); var o=document.querySelector('.toast'); if(o) o.remove(); var e=document.createElement('div'); e.className='toast'; e.setAttribute('role','status'); e.setAttribute('aria-live','polite'); e.textContent=t; document.body.appendChild(e); setTimeout(function(){e.remove();},2800); }
 function branches(){ return S && S.config ? S.config.branches : []; }
-function bname(){ return branches()[bi] || branches()[0]; }
+// Opening a student from another branch must not change the coach's session.
+var detailBranch=null, kidsBranch=-1, kidsGroup='';
+function bname(){ return detailBranch!==null ? detailBranch : (branches()[bi] || branches()[0]); }
+function childAt(name,id){
+  var b=S && S.branches && S.branches[name];
+  return b && !b.error && b.kids && b.kids.find(function(k){return k.id===id;});
+}
+function openScoped(el, payment){
+  var name=el.getAttribute('data-branch'), id=el.getAttribute('data-id');
+  var k=childAt(name,id);
+  if(!k || k.pendingNew || COACH){toast('Обновите список учеников');return;}
+  detailBranch=name;
+  if(payment) openPay(id); else openKid(id);
+}
+function childAttrs(row){
+  return ' data-branch="'+esc(row.branch)+'" data-id="'+esc(row.k.id)+'"';
+}
+function isDebtor(k){return !k.pendingNew && k.remainder<0;}
+function scopedRoster(sel){
+  var rows=[], missing=[];
+  branches().forEach(function(name,i){
+    if(sel>=0 && sel!==i) return;
+    var b=S.branches[name];
+    if(!b || b.error || !Array.isArray(b.kids)){missing.push(name);return;}
+    b.kids.forEach(function(k){ rows.push({branch:name,k:k}); });
+  });
+  var confirmed=rows.filter(function(r){return !r.k.pendingNew;});
+  var debts=confirmed.filter(function(r){return isDebtor(r.k);});
+  debts.sort(function(a,b){return a.k.remainder-b.k.remainder || a.k.name.localeCompare(b.k.name,'ru');});
+  return {rows:rows,confirmed:confirmed,missing:missing,debts:debts,
+    amount:debts.reduce(function(total,r){return total-r.k.remainder;},0)};
+}
+function missingNotice(names){
+  return names.length?'<div class="branch-alert" role="status">Неполные данные. Не загрузились филиалы: '+esc(names.join(', '))+
+    '. <button onclick="load(false)">Повторить</button></div>':'';
+}
+function scopeLabel(sel){return sel<0?'Все филиалы':branches()[sel];}
+function scopeBar(sel,handler){
+  return '<div class="branch-picker" role="group" aria-label="Филиал">'+['Все филиалы'].concat(branches()).map(function(n,i){
+    return '<button aria-pressed="'+(sel===i-1)+'" onclick="'+handler+'('+(i-1)+')">'+esc(n)+'</button>';
+  }).join('')+'</div>';
+}
 function B(){ return S && S.branches ? S.branches[bname()] : null; }
 function kid(id){ var b=B(); if(!b) return null; for (var i=0;i<b.kids.length;i++) if (b.kids[i].id===id) return b.kids[i]; return null; }
 function groups(b){ var order=[], map=Object.create(null); b.kids.forEach(function(k){ if(!map[k.group]){ map[k.group]=[]; order.push(k.group); } map[k.group].push(k); }); return {order:order, map:map}; }
@@ -469,7 +518,7 @@ setInterval(function(){
   var a=document.activeElement;
   if (API && (branchScreen(screen)||screen==='more') && !sheetKey && !pending && !loading && document.visibilityState==='visible' && !(a && a.tagName==='INPUT')) load(true);
 }, 45000);
-document.addEventListener('visibilitychange', function(){ if (document.visibilityState==='visible' && (branchScreen(screen)||screen==='more') && !pending && Date.now()-lastLoad>8000) load(true); });
+document.addEventListener('visibilitychange', function(){ if (API && document.visibilityState==='visible' && (branchScreen(screen)||screen==='more') && !pending && Date.now()-lastLoad>8000) load(true); });
 
 // ======== главный экран ========
 function themeColor(){
@@ -494,7 +543,11 @@ function render(){
     if(changed) root.classList.add('enter-screen');
   }
   updateSync();
-
+  var picker=document.querySelector('.branch-picker');
+  if(picker){
+    var current=picker.querySelector('[aria-pressed=true]');
+    if(current) picker.scrollLeft=current.offsetLeft-(picker.clientWidth-current.clientWidth)/2;
+  }
 }
 /** Общие штрихи после отрисовки: плашка «нет связи», иллюстрация пустого списка, доступность для клавиатуры. */
 function decorate(){
@@ -734,7 +787,7 @@ function list(b){
   var full=roster(b);
   var pool=full.filter(function(k){return attendanceMode==='all'||!!k.attendance[s]===(attendanceMode==='in');});
   var act=pool;
-  var debts=pool.filter(function(k){ return k.remainder<0; });
+  var debts=pool.filter(isDebtor);
   var h='<div class="filterrow">'+gchips(b.kids)+
       '<button class="sortbtn'+(sortMode!=='sheet'?' on':'')+(showSort?' open':'')+'" onclick="toggleSort()" aria-expanded="'+(showSort?'true':'false')+'" aria-label="Порядок списка">'+
       IC.sort+(SORTNAME[sortMode]?'<span>'+SORTNAME[sortMode]+'</span>':'')+'</button></div>'+
@@ -794,7 +847,12 @@ function navHtml(active){
 }
 function go(s){
   if (COACH && s!=='main' && s!=='start') s='main';           // тренеру доступны только отметки
-  closeSheet(); if (screen!==s){q=''; clearUndo();}
+  closeSheet();
+  if(screen!==s){
+    q=''; clearUndo();
+    if(screen==='home' && s==='pay') payBranch=hb;
+    if(screen==='home' && s==='kids'){ kidsBranch=hb; kidsGroup=''; }
+  }
   screen=s; render();
   if (s==='home'||s==='pay') loadPayLog();
 }
@@ -808,42 +866,50 @@ var AVC=[['#E8EDFF','#4058D8'],['#E8EDF5','#334155'],['#E7F3F5','#176B78'],['#E9
 function avatar(n){ var c=AVC[(String(n).charCodeAt(0)+String(n).length)%AVC.length]; return '<div class="av" style="background:'+c[0]+';color:'+c[1]+'">'+esc(initials(n))+'</div>'; }
 
 // --- журнал оплат (для «Оплаты» и плитки на главной) ---
-var payLog=null, payLogAt=0, payLogLoading=false, paySeg='log', payBranch=-1, kf='all', hb=-1;
+var logError=false, reloadLog=false, payLog=null, payLogAt=0, payLogLoading=false, paySeg='log', payBranch=-1, kf='all', hb=-1;
 function curPayLog(){
   if (payLog) return payLog;
-  try{ var v=JSON.parse(localStorage.getItem('bk72_paylog')||'null'); if (v && S && v.k===S.monthLabel && Array.isArray(v.l) && (!v.l.length || v.l.every(function(x){return Number(x.row)>1 && x.childId && x.branch;}))){ payLog=v.l; payLogAt=v.t||0; return v.l; } }catch(e){}
+  try{ var v=JSON.parse(localStorage.getItem('bk72_paylog')||'null'); if (v && S && v.scope===S.scope && v.k===S.monthLabel && Array.isArray(v.l) && (!v.l.length || v.l.every(function(x){return Number(x.row)>1 && x.childId && x.branch;}))){ payLog=v.l; payLogAt=v.t||0; return v.l; } }catch(e){}
   return null;
 }
 function loadPayLog(force){
-  if (!API || !S || !isOnline() || payLogLoading) return;
+  if (!API || !S || !isOnline() || COACH) return;
+  if(payLogLoading){if(force)reloadLog=true;return;}
   if (!force && curPayLog() && Date.now()-payLogAt < 120000) return;      // свежее — хватит и сохранённого
-  payLogLoading=true;
-  api('getPaymentLog',[300]).then(function(l){
-    payLog=Array.isArray(l)?l:[]; payLogAt=Date.now();
-    try{ localStorage.setItem('bk72_paylog', JSON.stringify({k:S.monthLabel, t:payLogAt, l:payLog})); }catch(e){}
-  }).catch(function(){}).then(function(){ payLogLoading=false; if (screen==='home'||screen==='pay') render(); });
+  var scope=S.scope;
+  payLogLoading=true; logError=false;
+  api('getPaymentLog',[10000]).then(function(l){
+    if(!S || S.scope!==scope || reloadLog) return;
+    if(!Array.isArray(l) || l.length>=10000) throw Error('Неполный журнал');
+    payLog=l; payLogAt=Date.now();
+    try{ localStorage.setItem('bk72_paylog', JSON.stringify({scope:scope,k:S.monthLabel, t:payLogAt, l:payLog})); }catch(e){}
+  }).catch(function(){logError=true;}).then(function(){
+    payLogLoading=false;
+    if(reloadLog || (S && S.scope!==scope)){reloadLog=false;loadPayLog(true);}
+    if(screen==='home'||screen==='pay')render();
+  });
 }
 function monthPay(sel){
   var source=curPayLog(); if(!source||!S||!S.month) return null;
   var branchName = (typeof sel==='number' && sel>=0) ? branches()[sel] : null;
   var list=source.filter(function(r){
     if (branchName && r.branch!==branchName) return false;
-    var m=parseInt(String(r.date).slice(3,5),10);
-    return !m || m===S.month.monthIdx+1;
+    var parts=String(r.date||'').split('.');
+    var month=Number(parts[1]), year=Number(parts[2]);
+    return (!month || month===S.month.monthIdx+1) && (!year || year===S.month.year);
   });
   var payments=list.filter(function(r){ return r.kind!=='adjustment'; });
   var n=new Date(S.month.year,S.month.monthIdx+1,0).getDate(), by=[], total=0, i;
   for(i=0;i<=n;i++) by.push(0);
   payments.forEach(function(r){
     var d=parseInt(String(r.date).slice(0,2),10), amount=Number(r.amount)||0;
-    total+=amount; if (d>=1 && d<=n) by[d]+=amount;
+    total+=amount; if (d>=1 && d<=n && Number(String(r.date).slice(3,5))===S.month.monthIdx+1) by[d]+=amount;
   });
   return {total:total, by:by, days:n, list:list, payments:payments};
 }
 
 // --- Главная ---
 function setHB(i){ hb=i; render(); }
-function homeGo(s){ if (hb>=0){ bi=hb; resetRoster(); rememberClass(); try{localStorage.setItem('bk72_branch',bi);}catch(e){} } go(s); }
 var GOES_DAYS = 28;                 // «ходит» = был хотя бы раз за последние 4 недели
 /** Ходит ли ребёнок: была отметка за последние 4 недели (этот месяц + прошлый из архива). */
 function goes(k){
@@ -852,13 +918,9 @@ function goes(k){
   return Object.keys(k.attendance||{}).some(hit) || (k.hist||[]).some(hit);
 }
 function homeStats(sel){
-  var kids=0, go=0, debt=0, debtN=0;
-  branches().forEach(function(n,i){
-    if (sel>=0 && sel!==i) return;
-    var b=S.branches[n]; if(!b||b.error) return;
-    b.kids.forEach(function(k){ if (k.pendingNew) return; kids++; if (goes(k)) go++; if (k.remainder<0){ debt+=k.remainder; debtN++; } });
-  });
-  return {kids:kids, goes:go, debt:debt, debtN:debtN};
+  var data=scopedRoster(sel);
+  return {kids:data.confirmed.length,goes:data.confirmed.filter(function(r){return goes(r.k);}).length,
+    debt:-data.amount,debtN:data.debts.length,missing:data.missing};
 }
 
 // --- Задачи: появляются сами по данным таблицы ---
@@ -968,8 +1030,7 @@ function openTask(type, keep){
 function recentLeads(){ var lim=addDays(today(),-30), n=0; (S.leads||[]).forEach(function(l){ var c=String(l.created||''), iso=c.length===10?c.slice(6)+'-'+c.slice(3,5)+'-'+c.slice(0,2):''; if (iso>lim) n++; }); return n; }
 
 function whenLbl(iso){
-  var t=today(), d=new Date(iso+'T12:00:00'), n=new Date(); n.setDate(n.getDate()+1);
-  var tm=n.getFullYear()+'-'+pad(n.getMonth()+1)+'-'+pad(n.getDate());
+  var t=today(), d=new Date(iso+'T12:00:00'), tm=addDays(t,1);
   if (iso===t) return 'Сегодня'; if (iso===tm) return 'Завтра';
   return DOW[d.getDay()].toLowerCase()+', '+d.getDate()+' '+GEN[d.getMonth()];
 }
@@ -989,31 +1050,43 @@ function alertsHtml(names){
     (S.transition?'<div class="banner"><span>Смена месяца не завершилась (сбой связи с Google). Отметки сохранены в архиве.</span><button onclick="newMonth(true)">Завершить</button></div>':(monthBehind()?('<div class="banner"><span>Начался новый месяц, а таблица ещё за <b>'+esc(S.monthLabel)+'</b>.</span><button onclick="newMonth()">Открыть новый месяц</button></div>'):''))+
     names.map(calWarn).join('');
 }
-function tile(ic, val, label, click, cls){
-  return '<button class="tile'+(cls?' '+cls:'')+'" onclick="'+click+'">'+ic+'<b>'+val+'</b><span>'+label+'</span></button>';
+// A decorative ribbon, separate from the actual payment chart.
+function orbitArt(){
+  var lines='';
+  for(var i=0;i<25;i++){
+    lines+='<ellipse cx="124" cy="90" rx="'+(45+i*2.35)+'" ry="38" transform="rotate('+(-65+i*3.7)+' 124 90)" stroke-opacity="'+(.33+.022*i)+'"/>';
+  }
+  return '<svg aria-hidden="true" class="orbit" viewBox="0 0 240 180" fill="none" stroke="currentColor" stroke-width="1.3">'+lines+'</svg>';
+}
+function metric(ic,label,value,caption,click,kind){
+  return '<button class="metric '+kind+'" onclick="'+click+'"><span class="metric-cap">'+ic+esc(label)+IC.chev+'</span>'+
+    '<strong>'+esc(value)+'</strong><small>'+esc(caption)+'</small></button>';
 }
 function renderHome(){
   var st=homeStats(hb), mp=monthPay(hb), nl=activeLeads().length, tk=homeTasks(hb);
-  var names = hb>=0 ? [branches()[hb]] : branches();
-  var h='<div class="content home"><div class="hero"><div class="hrow"><img class="wmimg light" src="assets/crew-wordmark-blue.svg" alt="CREW">'+
-    '<button class="ib dk" onclick="openSettings()" aria-label="Настройки">'+IC.gear+'</button></div>'+
-    '<div class="hi">'+esc(greet())+'</div><div class="hd">'+esc(humanDate(today()))+' · '+esc(S.monthLabel)+(isOnline()?'':' · офлайн')+'</div>'+
-    '<div class="hsel">'+['Все филиалы'].concat(branches()).map(function(n,i){ return '<button class="'+(i-1===hb?'on':'')+'" onclick="setHB('+(i-1)+')">'+esc(n)+'</button>'; }).join('')+'</div></div>'+
-    '<div class="tiles">'+
-      tile(IC.users, st.goes, 'ходят · из '+st.kids, "kf='act';homeGo('kids')")+
-      tile(IC.task, tk.length, tk.length?plural(tk.length,'задача','задачи','задач'):'задач нет', "go('tasks')", tk.length?'accent':'')+
-      tile(IC.wallet, mp?rub(mp.total):'…', 'оплаты в этом месяце', "paySeg='log';homeGo('pay')")+
-      tile(IC.warn, st.debtN, st.debtN?('должников · '+rub(-st.debt)):'долгов нет', "paySeg='debt';homeGo('pay')", st.debtN?'bad':'')+
-    '</div>'+alertsHtml(names);
+  var names=hb>=0?[branches()[hb]]:branches();
+  var h='<div class="content home overview"><header class="mast"><img src="assets/crew-wordmark-blue.svg" alt="CREW">'+
+    '<span>'+esc(humanDate(today()))+(isOnline()?'':' · офлайн')+'</span><button class="ib" onclick="openSettings()" aria-label="Настройки">'+IC.gear+'</button></header>'+
+    scopeBar(hb,'setHB')+missingNotice(st.missing)+
+    '<section class="hub"><button class="income-panel" onclick="paySeg=\'log\';go(\'pay\')">'+orbitArt()+
+    '<span class="income-caption">Поступления · '+esc(S.monthLabel.toLowerCase())+'</span>'+
+    '<strong>'+(mp?rub(mp.total):payLogLoading?'…':'Нет данных')+'</strong>'+
+    '<span class="income-link">'+(logError?'Журнал не обновлён':'История оплат')+' '+IC.chev+'</span></button>'+
+    '<div class="metrics">'+
+    metric(IC.warn,'Долги',st.missing.length && !st.debtN?'—':rub(-st.debt),st.debtN?st.debtN+' '+plural(st.debtN,'должник','должника','должников'):st.missing.length?'Проверьте филиалы':'Нет долгов',
+      "paySeg='debt';go('pay')",st.debtN?'due':'')+
+    metric(IC.users,'Ходят',st.goes+' из '+st.kids,'За 4 недели',"kf='act';go('kids')",'students')+
+    metric(IC.task,'Задачи',tk.length,tk.length?'К выполнению':'Всё сделано',"go('tasks')",'plans')+
+    '</div></section>'+alertsHtml(names);
   if (nl) h+='<button class="row2" onclick="openLeads()"><div class="grow"><b>Записались на пробное</b><span>ждут зачисления в группу</span></div><i class="cnt2">'+nl+'</i>'+IC.chev+'</button>';
   var up=upcoming(hb);
-  h+='<div class="home-layout"><section class="home-schedule"><div class="home-section-head"><div><div class="eyebrow">ДО ВОСКРЕСЕНЬЯ</div><h2>На этой неделе</h2></div><button class="text-action" onclick="go(&quot;sched&quot;)">Все расписание '+IC.chev+'</button></div>';
+  h+='<div class="home-layout"><section class="home-schedule"><div class="home-section-head"><div><div class="eyebrow">ТРЕНИРОВКИ</div><h2>На этой неделе</h2></div><button class="text-action" onclick="openSchedule()">Расписание '+IC.chev+'</button></div>';
   h+='<div class="up-list">'+(up.length ? up.map(function(u){
       return '<div class="up'+(u.iso===today()?' today':'')+'" onclick="goTrain('+u.bi+',\''+u.iso+'\')"><div class="up-date"><span>'+esc(whenLbl(u.iso))+'</span><i></i></div><div class="grow"><div class="uw">'+esc(u.name)+'</div><div class="us">'+u.kids+' '+plural(u.kids,'ребёнок','ребёнка','детей')+'</div></div><span class="chev">'+IC.chev+'</span></div>';
     }).join('') : '<div class="hint" style="padding:12px 2px">На этой неделе занятий больше нет. Весь месяц — в «Все расписание».</div>')+'</div></section>';
   h+='<aside class="home-aside"><section class="aside-card"><div class="aside-title"><div><div class="eyebrow">СТРУКТУРА CREW</div><h2>Площадки</h2></div><span class="aside-count">'+branches().length+'</span></div>';
   h+=branches().map(function(n,i){
-    var b=S.branches[n], kids=(b&&Array.isArray(b.kids))?b.kids:[], gn=kids.filter(goes).length;
+    var kids=scopedRoster(i).confirmed.map(function(r){return r.k;}), gn=kids.filter(goes).length;
     return '<button class="branch-row'+(hb===i?' active':'')+'" onclick="setHB('+i+')"><span class="branch-dot"></span><span class="branch-copy"><b>'+esc(n)+'</b><small>ходят '+gn+' из '+kids.length+'</small></span><strong>'+gn+'</strong>'+IC.chev+'</button>';
   }).join('');
   h+='</section></aside></div>';
@@ -1021,30 +1094,55 @@ function renderHome(){
 }
 
 // --- Ученики ---
-function setKF(f){ kf=f; render(); }
+function setKF(f){ kf=f; q=''; render(); }
+function setKidsBranch(i){ kidsBranch=i; kidsGroup=''; q=''; motionRequested=true; render(); }
+function chooseAdd(){
+  if(kidsBranch>=0 || branches().length===1){addIn(kidsBranch>=0?kidsBranch:0);return;}
+  sheet('<h2>Выберите филиал</h2>'+branches().map(function(name,i){
+    return '<button class="btn s" onclick="addIn('+i+')">'+esc(name)+'</button>';
+  }).join('')+'<button class="btn q" onclick="closeSheet()">Отмена</button>','choose-branch');
+}
+function addIn(i){
+  if(scopedRoster(i).missing.length){toast('Сначала обновите филиал');return;}
+  detailBranch=branches()[i]; openAdd();
+}
 function renderKids(){
-  var b=B(); if (!b || b.error){ $('app').innerHTML=topbar('Ученики',esc(bname()),true)+'<div class="content"><div class="err">'+esc(b&&b.error||'Нет данных')+'</div></div>'+navHtml('kids'); return; }
-  var all=b.kids, act=all.filter(goes), debts=all.filter(function(k){ return k.remainder<0; });
-  var gl=gchips(all);
-  var inG=function(a){ return gf?a.filter(function(k){ return k.group===gf; }):a; };
-  var list= inG(kf==='debt'?debts : (kf==='act'?act : all));
-  var h=topbar('Ученики', esc(bname())+' · '+all.length, true)+'<div class="content">'+
-    '<input class="search" id="q" type="search" placeholder="Поиск по имени" value="'+esc(q)+'" oninput="q=this.value;filter()">'+
-    '<div class="seg">'+[['all','Все',all.length],['act','Ходят',act.length],['debt','Долги',debts.length]].map(function(x){
-      return '<button class="'+(kf===x[0]?'on':'')+(x[0]==='debt'&&x[2]?' red':'')+'" onclick="setKF(\''+x[0]+'\')">'+x[1]+' <b>'+x[2]+'</b></button>'; }).join('')+'</div>'+gl;
-  if (!list.length) h+='<div class="empty"><h3>'+(kf==='debt'?'Долгов нет':'Никого нет')+'</h3>'+(kf==='debt'?'У всех баланс в плюсе или в нуле.':'Добавьте ребёнка кнопкой «+».')+'</div>';
-  var g=groups({kids:list});
-  h+=g.order.map(function(name){
-    return '<div class="grp"><div class="gh"><span>'+esc(name)+'</span><span>'+g.map[name].length+'</span></div>'+
-      g.map[name].map(function(k){
-        if (k.pendingNew) return '<div class="card" data-n="'+esc(k.name.toLowerCase())+'">'+avatar(k.name)+'<div class="main"><div class="nm">'+esc(k.name)+'</div><div class="meta"><span class="pill miss">ждёт отправки в таблицу</span></div></div></div>';
-        return '<div class="card" data-n="'+esc(k.name.toLowerCase())+'" onclick="openKid(\''+k.id+'\')">'+avatar(k.name)+
-          '<div class="main"><div class="nm">'+esc(k.name)+'</div><div class="meta"><span class="pill grp0">'+k.visits+' зан.'+(k.payType==='РАЗОВОЕ'?' · разовое':'')+'</span>'+
-          (k.remainder<0?'<span class="pill debt">Долг '+rub(-k.remainder)+'</span>':'')+
-          (away(k)?'<span class="pill miss">'+k.missed+' '+plural(k.missed,'пропуск','пропуска','пропусков')+' подряд</span>':'')+'</div></div><span class="chev">'+IC.chev+'</span></div>';
+  var data=scopedRoster(kidsBranch), all=data.rows;
+  var names=Array.from(new Set(all.map(function(r){return r.k.group;})));
+  if(names.indexOf(kidsGroup)<0) kidsGroup='';
+  var pool=all.filter(function(r){return !kidsGroup || r.k.group===kidsGroup;});
+  var sets={all:pool,act:pool.filter(function(r){return !r.k.pendingNew && goes(r.k);}),
+    debt:pool.filter(function(r){return isDebtor(r.k);})};
+  var list=sets[kf]||pool;
+  var h=topbar('Ученики',esc(scopeLabel(kidsBranch)),false)+'<div class="content directory">'+scopeBar(kidsBranch,'setKidsBranch')+
+    missingNotice(data.missing)+'<input class="search" id="q" type="search" placeholder="Поиск по имени" value="'+esc(q)+'" oninput="q=this.value;filter()">'+
+    (names.length>1?'<label class="group-filter"><span>Группа</span><select onchange="kidsGroup=this.value;q=\'\';render()"><option value="">Все группы</option>'+
+       names.map(function(n){return '<option value="'+esc(n)+'"'+(kidsGroup===n?' selected':'')+'>'+esc(n)+'</option>';}).join('')+'</select></label>':'')+
+    '<div class="seg">'+[['all','Все'],['act','Ходят'],['debt','Долги']].map(function(x){
+      return '<button class="'+(kf===x[0]?'on':'')+'" onclick="setKF(\''+x[0]+'\')">'+x[1]+' <b>'+sets[x[0]].length+'</b></button>';
+    }).join('')+'</div>';
+  if(!list.length && !data.missing.length) h+='<div class="roll-empty">'+(kf==='debt'?'По выбранным фильтрам долгов нет':'Нет учеников по выбранным фильтрам')+'</div>';
+  if(list.length) h+='<div id="no-matches" class="roll-empty" hidden>Никого не нашли. Проверьте имя или группу.</div>';
+  var sections=new Map();
+  list.forEach(function(r){
+    var key=JSON.stringify([r.branch,r.k.group]);
+    if(!sections.has(key)) sections.set(key,[]);
+    sections.get(key).push(r);
+  });
+  sections.forEach(function(rows){
+    var title=(kidsBranch===-1?rows[0].branch+' · ':'')+rows[0].k.group;
+    h+='<div class="grp"><div class="gh"><span>'+esc(title)+'</span><span>'+rows.length+'</span></div>'+
+      rows.map(function(r){
+        var k=r.k;
+        return '<div class="card" data-n="'+esc(k.name.toLowerCase())+'"'+childAttrs(r)+(k.pendingNew?'':' onclick="openScoped(this,false)"')+'>'+avatar(k.name)+
+          '<div class="main"><div class="nm">'+esc(k.name)+'</div><div class="meta">'+
+          (k.pendingNew?'<span class="pill miss">Ждёт отправки</span>':'<span class="pill grp0">'+k.visits+' зан.'+(k.payType==='РАЗОВОЕ'?' · разовое':'')+'</span>')+
+          (isDebtor(k)?'<span class="pill debt">Долг '+rub(-k.remainder)+'</span>':'')+
+          (away(k)?'<span class="pill miss">'+k.missed+' '+plural(k.missed,'пропуск','пропуска','пропусков')+' подряд</span>':'')+
+          '</div></div><span class="chev">'+IC.chev+'</span></div>';
       }).join('')+'</div>';
-  }).join('');
-  $('app').innerHTML=h+'</div><button class="fab" onclick="openAdd()" aria-label="Добавить ребёнка">'+IC.plus+'</button>'+navHtml('kids');
+  });
+  $('app').innerHTML=h+'</div><button class="fab" onclick="chooseAdd()" aria-label="Добавить ребёнка">'+IC.plus+'</button>'+navHtml('kids');
   filter();
 }
 
@@ -1060,7 +1158,7 @@ function removePayment(rowNum, childIdEncoded, amount, branchEncoded){
   var requestId=(window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('bk72-del-'+Date.now()+'-'+Math.random().toString(36).slice(2)));
   api('deletePayment',[Number(rowNum),childId,Number(amount),branch],30000,false,requestId).then(function(){
     toast('Оплата удалена, баланс пересчитан');
-    payLog=null; payLogAt=0;
+    payLog=null; payLogAt=0; kidLog={};
     try{ localStorage.removeItem('bk72_paylog'); }catch(e){}
     load(false);
     loadPayLog(true);
@@ -1069,7 +1167,6 @@ function removePayment(rowNum, childIdEncoded, amount, branchEncoded){
     if(screen==='pay') render();
   });
 }
-function setPayBranch(i){ payBranch=i; render(); }
 function openBalanceAdjust(id){
   var k=kid(id); if(!k) return;
   sheet('<h2>Корректировка баланса</h2><div class="sub">'+esc(k.name)+' · сейчас '+rub(k.balance)+'</div><div style="height:12px"></div>'+
@@ -1100,25 +1197,27 @@ function doBalanceAdjust(id){
   }
   begin();
   api('adjustBalance',[branch,id,delta,reason,requestId],30000,false,requestId).then(function(r){
-    var k=kid(id); if(k&&r&&r.balance!==undefined){k.balance=r.balance;k.price=r.price;k.remainder=r.remainder;k.visits=r.visits;}
-    cacheSave(S); payLog=null; payLogAt=0; delete kidLog[id];
+    var k=branch===bname()?kid(id):childAt(branch,id); if(k&&r&&r.balance!==undefined){k.balance=r.balance;k.price=r.price;k.remainder=r.remainder;k.visits=r.visits;}
+    cacheSave(S); payLog=null; payLogAt=0; delete kidLog[JSON.stringify([S.scope,branch,id])];
     try{localStorage.removeItem('bk72_paylog');localStorage.removeItem(pendingKey);}catch(e){}
-    closeSheet(); render(); openKid(id); loadPayLog(true); toast('Баланс скорректирован на '+(delta>0?'+':'')+rub(delta));
+    if(sheetKey==='balance-adjust:'+id && bname()===branch){closeSheet();render();detailBranch=branch;openKid(id);}else render(); loadPayLog(true); toast('Баланс скорректирован на '+(delta>0?'+':'')+rub(delta));
   }).catch(function(e){toast('Не удалось изменить баланс: '+e.message+'. Если повторяете ту же операцию, не меняйте сумму и причину.');var x=$('bago');if(x)x.disabled=false;}).then(function(){end();});
 }
 
-function setPS(s){ paySeg=s; render(); if (s==='log') loadPayLog(); }
-function setPayBranch(i){ payBranch=i; render(); }
+function setPS(s){ paySeg=s; motionRequested=true; render(); if (s==='log') loadPayLog(); }
+function setPayBranch(i){ payBranch=i; motionRequested=true; render(); }
 function renderPay(){
-  var b=B(), mp=monthPay(payBranch), debts=(b&&b.kids?b.kids:[]).filter(function(k){ return k.remainder<0; });
-  var h=topbar('Оплаты', esc(S.monthLabel), paySeg!=='log')+'<div class="content">'+
+  var data=scopedRoster(payBranch), mp=monthPay(payBranch), debts=data.debts;
+  var h=topbar('Оплаты',esc(scopeLabel(payBranch))+' · '+esc(S.monthLabel),false)+'<div class="content finance">'+
+    scopeBar(payBranch,'setPayBranch')+
     '<div class="seg">'+[['log','Оплаты',''],['abon','Абонементы',''],['debt','Долги',debts.length]].map(function(x){
-      return '<button class="'+(paySeg===x[0]?'on':'')+(x[0]==='debt'&&x[2]?' red':'')+'" onclick="setPS(\''+x[0]+'\')">'+x[1]+(x[2]!==''?' <b>'+x[2]+'</b>':'')+'</button>'; }).join('')+'</div>';
+      return '<button class="'+(paySeg===x[0]?'on':'')+'" onclick="setPS(\''+x[0]+'\')">'+x[1]+(x[2]!==''?' <b>'+x[2]+'</b>':'')+'</button>';
+    }).join('')+'</div>';
+  if(paySeg!=='log') h+=missingNotice(data.missing);
   if (paySeg==='log'){
-    h+='<div class="tags pay-branches"><button type="button" class="tag'+(payBranch===-1?' on':'')+'" onclick="setPayBranch(-1)">Все филиалы</button>'+
-      branches().map(function(n,i){ return '<button type="button" class="tag'+(payBranch===i?' on':'')+'" onclick="setPayBranch('+i+')">'+esc(n)+'</button>'; }).join('')+'</div>';
-    if (!mp) h+='<div class="empty"><h3>'+(isOnline()?'Загружаю оплаты…':'Нет связи')+'</h3>'+(isOnline()?'':'История оплат появится, когда будет интернет.')+'</div>';
-    else {
+    if(logError) h+='<div class="branch-alert">Журнал не обновлён. '+(mp?'Показана сохранённая копия. ':'')+'<button onclick="loadPayLog(true)">Повторить</button></div>';
+    if (!mp && !logError) h+='<div class="empty"><h3>'+(isOnline()?'Загружаю оплаты…':'Нет связи')+'</h3>'+(isOnline()?'':'История оплат появится, когда будет интернет.')+'</div>';
+    if(mp){
       var max=0, i; for(i=1;i<=mp.days;i++) if (mp.by[i]>max) max=mp.by[i];
       var ax=[1,8,15,22,mp.days].filter(function(v,j,a){ return a.indexOf(v)===j && v<=mp.days; });
       var single=mp.payments.filter(function(r){ return /разов/i.test(String(r.type)); }).length, abon=mp.payments.length-single;
@@ -1139,23 +1238,24 @@ function renderPay(){
       }).join('') : '<div class="hint">Операций за этот месяц нет.</div>';
     }
   } else if (paySeg==='abon'){
-    var ab=(b&&b.kids?b.kids:[]).filter(function(k){ return k.payType!=='РАЗОВОЕ' && !k.pendingNew; });
-    h+= ab.length ? ab.map(function(k){
-      var left = k.price>0 ? Math.floor(k.remainder/k.price) : 0;
-      var note = k.remainder<0 ? 'Долг '+rub(-k.remainder) : (left>0 ? 'Оплачено ещё '+left+' '+plural(left,'занятие','занятия','занятий') : 'Оплачено ровно по нулям');
-      return '<div class="card" onclick="openKid(\''+k.id+'\')">'+avatar(k.name)+'<div class="main"><div class="nm">'+esc(k.name)+'</div><div class="hint" style="margin:2px 0 0">'+esc(note)+' · '+esc(k.group)+'</div></div>'+
-        '<span class="pill '+money(k.remainder)+'">'+srub(k.remainder)+'</span></div>';
-    }).join('') : '<div class="empty"><h3>Нет абонементов</h3>В этом филиале никто не платит абонементом.</div>';
+    var ab=data.confirmed.filter(function(r){return r.k.payType!=='РАЗОВОЕ';});
+    h+=ab.length?ab.map(function(r){
+      var k=r.k, left=k.price>0?Math.floor(k.remainder/k.price):0;
+      var note=k.remainder<0?'Долг':left>0?'Осталось '+left+' '+plural(left,'занятие','занятия','занятий'):k.remainder>0?'Частичная оплата':'Баланс исчерпан';
+      return '<div class="card"'+childAttrs(r)+' onclick="openScoped(this,false)">'+avatar(k.name)+'<div class="main"><div class="nm">'+esc(k.name)+'</div>'+
+        '<div class="student-meta">'+esc(r.branch)+' · '+esc(k.group)+' · '+note+'</div></div><span class="pill '+money(k.remainder)+'">'+srub(k.remainder)+'</span></div>';
+    }).join(''):data.missing.length?'':'<div class="roll-empty">Нет абонементов</div>';
+  } else if(!debts.length){
+    if(!data.missing.length) h+='<div class="empty"><h3>Долгов нет</h3>'+esc(scopeLabel(payBranch))+' · нет отрицательных остатков</div>';
   } else {
-    if (!debts.length) h+='<div class="empty"><h3>Долгов нет</h3>У всех детей баланс в плюсе или в нуле.</div>';
-    else {
-      var dk=debts.slice().sort(function(x,y){ return x.remainder-y.remainder; }), tot=dk.reduce(function(a,k){ return a+k.remainder; },0);
-      h+='<div class="big bad">'+rub(-tot)+'</div><div class="bigs">Задолженность · '+dk.length+' '+plural(dk.length,'должник','должника','должников')+'</div>'+
-        dk.map(function(k){
-          return '<div class="card">'+avatar(k.name)+'<div class="main" onclick="openKid(\''+k.id+'\')"><div class="nm">'+esc(k.name)+'</div><div class="hint" style="margin:2px 0 0">'+esc(k.group)+'</div></div>'+
-            '<span class="pill debt">'+rub(-k.remainder)+'</span><button class="mini-btn" onclick="openPay(\''+k.id+'\')">Оплата</button></div>';
-        }).join('');
-    }
+    h+='<section class="debt-total"><div><span>'+(data.missing.length?'По доступным филиалам':'К оплате')+'</span><strong>'+rub(data.amount)+'</strong></div>'+
+      '<b>'+debts.length+' '+plural(debts.length,'должник','должника','должников')+'</b></section>'+
+      '<div class="debt-list">'+debts.map(function(r){
+        var k=r.k;
+        return '<article class="debt-row"><button class="debt-person"'+childAttrs(r)+' onclick="openScoped(this,false)">'+avatar(k.name)+
+          '<span><strong>'+esc(k.name)+'</strong><small>'+esc(r.branch)+' · '+esc(k.group)+'</small></span></button>'+
+          '<div class="debt-actions"><b>'+rub(-k.remainder)+'</b><button'+childAttrs(r)+' onclick="openScoped(this,true)" aria-label="Внести оплату для '+esc(k.name)+'">Оплата</button></div></article>';
+      }).join('')+'</div>';
   }
   $('app').innerHTML=h+'</div>'+navHtml('pay');
 }
@@ -1163,6 +1263,10 @@ function renderPay(){
 // --- Расписание месяца ---
 var MSH=['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
 function monday(iso){ var d=new Date(iso+'T12:00:00'), w=(d.getDay()+6)%7; d.setDate(d.getDate()-w); return d; }
+function openSchedule(){
+  if(hb>=0){bi=hb;resetRoster();rememberClass();}
+  go('sched');
+}
 function renderSched(){
   var b=B(), t=today();
   var h=topbar('Расписание', esc(S.monthLabel)+' · '+esc(bname()), true)+'<div class="content">';
@@ -1441,7 +1545,7 @@ function renderStart(){
   var coachNo = COACH && !notYet && !pick.iso;              // у тренера сегодня/вчера занятий нет
   var ready = !!pick.iso && !b.error && !notYet, isToday = pick.iso===t;
   var kk=b.kids||[], grs={}, debts=0, came=0;
-  kk.forEach(function(k){ grs[k.group]=1; if(k.remainder<0) debts++; if(pick.iso && k.attendance[pick.iso]) came++; });
+  kk.forEach(function(k){ grs[k.group]=1; if(isDebtor(k)) debts++; if(pick.iso && k.attendance[pick.iso]) came++; });
   var mini = kk.length ? ('<div class="mini a4">'+
       '<div><b>'+kk.length+'</b><span>'+plural(kk.length,'ребёнок','ребёнка','детей')+'</span></div>'+
       '<div><b>'+Object.keys(grs).length+'</b><span>'+plural(Object.keys(grs).length,'группа','группы','групп')+'</span></div>'+
@@ -1582,7 +1686,7 @@ function sheet(html, key){
     var sh=b.querySelector('.sheet'); sh.setAttribute('role','dialog'); sh.setAttribute('aria-modal','true'); swipeSheet(sh); }
   sheetKey=key||'x'; a11y();
 }
-function closeSheet(){ var b=$('bk'); if(b) b.remove(); sheetKey=null; }
+function closeSheet(){ detailBranch=null; var b=$('bk'); if(b) b.remove(); sheetKey=null; }
 /** Свайп вниз по карточке — закрыть (как в обычных приложениях). */
 function swipeSheet(el){
   var y0=null, dy=0, moving=false;
@@ -1619,7 +1723,8 @@ function kidLogHtml(l){
 }
 function openKid(id){
   var k=kid(id); if(!k) return;
-  var cached = kidLog[id] && (Date.now()-kidLog[id].t < 180000) ? kidLog[id].html : null;
+  var sourceBranch=bname(), historyKey=JSON.stringify([S.scope,sourceBranch,id]);
+  var cached = kidLog[historyKey] && (Date.now()-kidLog[historyKey].t < 180000) ? kidLog[historyKey].html : null;
   var phones=[k.phone1,k.phone2].filter(Boolean).map(function(p){
     var d=p.replace(/\D/g,''); if(d.length===11&&d[0]==='8') d='7'+d.slice(1); if(d.length===10) d='7'+d;
     return '<div class="line"><div class="grow">'+esc(p)+'</div><a class="mini" href="tel:+'+d+'">Позвонить</a><a class="mini wa" href="https://wa.me/'+d+'" target="_blank" rel="noopener">WhatsApp</a></div>';
@@ -1642,9 +1747,9 @@ function openKid(id){
   if (cached) return;                                   // уже загружали недавно — не дёргаем таблицу снова
   if (!isOnline()){ var ek=$('kp'); if(ek) ek.innerHTML='<div class="hint">История оплат появится, когда будет интернет.</div>'; return; }
   api('getPaymentLog',[20,id]).then(function(l){
-    kidLog[id]={t:Date.now(), html:kidLogHtml(Array.isArray(l)?l:[])};
-    var e=$('kp'); if(e && sheetKey==='kid:'+id) e.innerHTML=kidLog[id].html;
-  }).catch(function(){ var e=$('kp'); if(e && sheetKey==='kid:'+id) e.innerHTML='<div class="hint">Не удалось загрузить.</div>'; });
+    kidLog[historyKey]={t:Date.now(), html:kidLogHtml(Array.isArray(l)?l.filter(function(x){return x.branch===sourceBranch;}):[])};
+    var e=$('kp'); if(e && sheetKey==='kid:'+id && bname()===sourceBranch) e.innerHTML=kidLog[historyKey].html;
+  }).catch(function(){ var e=$('kp'); if(e && sheetKey==='kid:'+id && bname()===sourceBranch) e.innerHTML='<div class="hint">Не удалось загрузить.</div>'; });
 }
 function cal(k){
   var b=B(), m=S.month.monthIdx, y=S.month.year, tr={}, t=today();
@@ -1677,8 +1782,8 @@ function share(id){
 // ======== оплата ========
 var ptype='abon';
 function openPay(id){
-  var k=kid(id); ptype=k.payType==='РАЗОВОЕ'?'single':'abon';
-  sheet('<h2>Оплата</h2><div class="sub">'+esc(k.name)+' · сейчас '+(k.remainder<0?'долг '+rub(-k.remainder):'остаток '+rub(k.remainder))+'</div><div style="height:12px"></div>'+
+  var k=kid(id); if(!k)return; ptype=k.payType==='РАЗОВОЕ'?'single':'abon';
+  sheet('<h2>Оплата</h2><div class="sub">'+esc(k.name)+' · '+esc(bname())+' · сейчас '+(k.remainder<0?'долг '+rub(-k.remainder):'остаток '+rub(k.remainder))+'</div><div style="height:12px"></div>'+
     '<div class="pick" id="pp"><button data-t="abon" onclick="setP(\'abon\')">Абонемент</button><button data-t="single" onclick="setP(\'single\')">Разовое · '+rub(S.config.singlePrice)+'</button></div>'+
     '<div class="field" id="pcw"><label for="pc">Сколько занятий</label><input id="pc" type="number" inputmode="numeric" min="1" value="'+(B().dates.length||8)+'" oninput="psum()"></div>'+
     '<button class="btn g" id="pg" onclick="doPay(\''+id+'\')"></button><button class="btn q" onclick="openKid(\''+id+'\')">Назад</button>', 'pay');
@@ -1698,12 +1803,12 @@ function doPay(id){
   paying[key]=true; begin(); closeSheet();
   return send('addPayment',[branch,id,ptype,n]).then(function(r){
     if(r && r.queued){toast('Оплата в очереди. Баланс изменится после подтверждения.');return;}
-    var k=branch===bname() && kid(id);
+    var k=branch===bname()?kid(id):childAt(branch,id);
     if(k && r && r.balance!==undefined){
       k.balance=r.balance; k.price=r.price; k.remainder=r.remainder; k.visits=r.visits;
       cacheSave(S); render(); refreshSheet();
     }
-    delete kidLog[id]; loadPayLog(true);
+    delete kidLog[JSON.stringify([S.scope,branch,id])]; loadPayLog(true);
     toast(r && r.duplicate?'Эта оплата уже учтена':'Оплата подтверждена таблицей');
   }).catch(function(e){toast('Оплата не подтверждена. '+e.message);})
     .finally(function(){delete paying[key];end();if(S)S.sig='';lastSig='';if(isOnline())kickReload();});
@@ -2067,7 +2172,7 @@ function openLog(){
   }).catch(function(e){ toast('Ошибка: '+e.message); });
 }
 
-if ('serviceWorker' in navigator){
+if (window.self===window.top && 'serviceWorker' in navigator){
   window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
   navigator.serviceWorker.addEventListener('message', function(ev){
     if (ev.data && ev.data.type==='update'){ updateReady=true; if (branchScreen(screen)||screen==='more') render(); }   // новая версия скачана — предложим обновиться, не перезагружая посреди работы

@@ -1418,3 +1418,108 @@ body .toast.undo-mark{display:flex;align-items:center;gap:12px;max-width:min(420
 @media(prefers-reduced-motion:reduce){
   #app *,#app *::before,#app *::after,.back *,.toast{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+/* CREW 29 — responsive owner dashboard and finance */
+#app .overview,.finance,.directory{--muted-ink:#566681;--deep:#132247;--tone:#164bd6;--line:#dfe6f0;font-variant-numeric:tabular-nums}
+#app .overview{background:linear-gradient(165deg,#f9fbff,#f0f4fb 70%,#eef3fa);padding-top:calc(10px + env(safe-area-inset-top,0px))}
+.mast,.branch-picker,.metric-cap,.income-link,.debt-total,.debt-person,.debt-actions,.debt-row{display:flex;align-items:center}
+.mast{gap:14px;margin-bottom:12px}
+.mast img{width:94px;height:30px;object-fit:contain;object-position:left center}
+.mast span{margin-left:auto;color:var(--muted-ink);font-size:13px;font-weight:600;text-align:right}
+#app .mast .ib{width:42px;height:42px;border-radius:50%;background:#fff;border:1px solid var(--line)}
+.branch-picker{gap:6px;position:relative;overflow-x:auto;scrollbar-width:none;padding:1px 0 4px;margin:0 0 10px;flex-shrink:0}
+.branch-picker button{background:white;cursor:pointer;border:1px solid var(--line);color:var(--muted-ink);font-size:13px;font-weight:650;white-space:nowrap;min-height:40px;flex:none;border-radius:50px;padding:7px 15px}
+.branch-picker button[aria-pressed=true]{background:#142344;border-color:#142344;color:white}
+.hub{display:grid;gap:10px;margin:0 0 19px;grid-template-columns:minmax(0,1fr)}
+.hub button,.debt-person,.debt-actions button{appearance:none;text-align:left;cursor:pointer;min-width:0}
+.hub .income-panel{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:8px;padding:21px 20px;border-radius:22px;color:#fff;border:0;background:radial-gradient(ellipse at 100% 10%,#236dec,transparent 60%),linear-gradient(120deg,#0b183b 0%,#112976 58%,#123fd1);box-shadow:0 10px 24px -14px #173f96ad}
+.income-panel .orbit{position:absolute;pointer-events:none;z-index:-1;right:-11%;height:151%;width:64%;top:-18%;color:#89e3ff;mask-image:linear-gradient(90deg,transparent,#000 43%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 43%)}
+.income-caption{color:#e1edff;font-size:13px;font-weight:600}
+.income-panel strong{font-weight:750;letter-spacing:-.045em;font-size:clamp(28px,8.6vw,42px);line-height:1.08;text-shadow:0 2px 12px #10397799;max-width:100%;overflow-wrap:anywhere}
+.income-link{gap:5px;font-size:12px;font-weight:650;color:#fff;background:#ffffff17;border:1px solid #ffffff30;padding:7px 11px;border-radius:30px;margin-top:5px}
+.hub svg:not(.orbit){width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.metrics{display:grid;grid-template-columns:1.17fr 1fr 1fr;gap:8px;min-width:0}
+.metric{background:#fff;border-radius:17px;padding:13px 12px;border:1px solid var(--line);box-shadow:0 3px 9px #273a7006;color:var(--deep);display:flex;flex-direction:column;gap:5px;align-items:stretch}
+.metric-cap{gap:5px;font-size:13px;font-weight:650}
+.metric-cap svg:first-child{color:#1d5aea}
+.metric-cap svg:last-child{margin-left:auto;color:#8495b4;width:14px!important}
+.metric strong{font-size:clamp(16px,4.6vw,24px);line-height:1.17;letter-spacing:-.04em;margin-top:5px;overflow-wrap:anywhere}
+.metric small{color:var(--muted-ink);font-size:11px;font-weight:500;line-height:1.32}
+.metric.due{background:linear-gradient(140deg,#fff9f7,#fff1ef);border-color:#f6d8d5}
+.metric.due strong,.metric.due .metric-cap svg:first-child{color:#b73932}
+.metric.plans .metric-cap svg:first-child{color:#7955c8}
+#app .home-schedule{padding:17px 14px;border-radius:20px}
+#app .overview .eyebrow{color:var(--tone);font-size:10px;font-weight:750;letter-spacing:.13em}
+#app .overview .up{padding:12px 10px;border:0;border-radius:14px;background:#f5f7fc;box-shadow:none}
+#app .overview .up.today{background:#eaf2ff;color:#134ab9;box-shadow:inset 3px 0 0 #175bee}
+#app .overview .up-list{display:grid;gap:7px}
+#app .overview .up-date{font-weight:700}
+#app .overview .up-date i{display:none}
+#app .overview .home-section-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:11px}
+#app .overview .home-section-head h2{margin:2px 0;font-size:19px}
+#app .overview .text-action{display:flex;align-items:center;color:var(--tone);background:none;font-weight:650;font-size:13px}
+#app .overview .text-action svg{width:16px;height:16px;fill:none;stroke:currentColor}
+#app .directory .group-filter{margin:0 0 10px}
+#app :is(.finance,.directory) .seg{display:flex;gap:2px;background:#e3eaf5;padding:4px;margin:0 0 13px;overflow-x:auto}
+#app :is(.finance,.directory) .seg button{flex:1 0 auto;padding:7px 9px;min-height:39px;font-size:13px;color:#526079}
+#app :is(.finance,.directory) .seg button.on{background:white;color:#174ad6;box-shadow:0 2px 6px #0d286917}
+.debt-total{padding:17px 18px;gap:10px;justify-content:space-between;flex-wrap:wrap;margin:4px 0 14px;border-radius:20px;color:white;background:linear-gradient(117deg,#111e3d,#233e73)}
+.debt-total span{font-size:13px;color:#d5e1fd}
+.debt-total strong{display:block;font-size:28px;line-height:1.15;font-weight:750;letter-spacing:-.035em;margin-top:3px}
+.debt-total>b{background:#ffffff1c;color:#fff;border-radius:40px;padding:6px 10px;font-size:12px}
+.debt-list{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(365px,100%),1fr))}
+.debt-row{gap:8px;justify-content:space-between;min-width:0;background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px}
+.debt-person{min-height:54px;flex:1;gap:11px;border:0;padding:0;background:transparent;overflow-wrap:anywhere}
+.debt-person strong{font-size:15px;color:var(--deep);line-height:1.24}
+.debt-person small,.student-meta{display:block;color:var(--muted-ink);font-size:12px;line-height:1.4;margin-top:4px}
+.debt-actions{align-items:flex-end;flex-direction:column;gap:5px}
+.debt-actions b{font-size:16px;color:#b63830;letter-spacing:-.02em}
+.debt-actions button{border:0;color:#154ecf;background:#e9f1ff;border-radius:11px;padding:8px 14px;font-size:13px;min-height:38px;font-weight:700}
+.branch-alert{font-size:13px;line-height:1.5;background:#fff6e7;color:#805018;padding:10px 14px;border-radius:13px;margin-bottom:12px}
+.branch-alert button{font:inherit;cursor:pointer;background:transparent;text-decoration:underline;font-weight:700;border:0}
+#app :is(.overview,.finance,.directory) button:focus-visible{outline:3px solid #72a8ff;outline-offset:-3px}
+@media(max-width:550px){
+  .metrics{gap:6px}
+  .metric{padding:12px 9px;border-radius:14px}
+  .metric-cap{font-size:12px}
+  .metric small{font-size:10.5px}
+  .metric-cap svg:last-child{display:none}
+  .metric strong{font-size:clamp(15px,4.3vw,21px)}
+  .metric.due strong{font-size:clamp(14px,4.1vw,20px)}
+}
+@media(max-width:365px){
+  .metric{padding:11px 7px}.metric-cap{font-size:11px}
+  .metric small{font-size:10px}.metric-cap svg:first-child{display:none}
+  .mast{gap:6px}.mast img{width:78px}.mast span{font-size:12px}
+  #app :is(.finance,.directory) .seg button{font-size:11px;padding:7px 5px}
+  .debt-person .av{display:none}.debt-row{padding:10px}
+}
+@media(min-width:900px){
+  #app .overview{padding-top:22px}
+  .mast{margin-bottom:19px}.mast img{width:114px;height:35px}
+  .mast span{font-size:15px}.hub{gap:15px;margin-bottom:24px}
+  .metrics{gap:12px}.metric{padding:18px}.metric strong{font-size:26px}
+  .metric small,.metric-cap{font-size:14px}
+  .hub .income-panel{padding:26px;min-height:178px}
+  .income-panel .orbit{width:56%;height:188%;top:-44%;right:-2%}
+  .debt-total{padding:20px 25px}.debt-total strong{font-size:34px}
+}
+@media(min-width:1180px){
+  .hub{grid-template-columns:minmax(320px,.9fr) minmax(0,1.5fr)}
+  .metric{justify-content:center;gap:12px;padding:16px}
+  .income-panel strong{font-size:34px}
+}
+@media(hover:hover){
+  .metric:hover,.debt-row:hover{border-color:#a2bcee;box-shadow:0 6px 20px #213a6c0b}
+  .debt-actions button:hover{background:#194ed4;color:white}
+}
+@keyframes orbit-reveal{from{transform:rotate(-19deg) scale(.86);opacity:.1}to{transform:none;opacity:1}}
+@keyframes metric-rise{from{transform:translateY(8px);opacity:.6}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:no-preference){
+  #app.enter-screen .orbit{animation:orbit-reveal .68s cubic-bezier(.15,.68,.2,1) both}
+  #app.enter-screen .metric{animation:metric-rise .32s ease-out both}
+  #app.enter-screen .metric:nth-child(2){animation-delay:.04s}
+  #app.enter-screen .metric:nth-child(3){animation-delay:.08s}
+  .hub button,.debt-actions button,.branch-picker button{transition:transform .16s ease,background-color .18s ease}
+  .hub button:active,.debt-actions button:active,.branch-picker button:active{transform:scale(.978)}
+}
