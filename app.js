@@ -598,7 +598,7 @@ function renderInner(){
   if (S && B() && B().kids && gf && !B().kids.some(function(k){return k.group===gf;})) gf='';
   var tabs=tabsHtml();
   var h='<div class="top"><div class="row"><div class="logo"><img src="assets/crew-mark.svg" alt=""></div>'+
-    '<div class="grow"><div class="title"><img class="wmimg" src="assets/crew-wordmark.svg" alt="CREW"></div><div class="sub">'+(S&&S.configured?esc(S.monthLabel)+(COACH?' · режим тренера':''):'не подключено')+'</div></div>'+
+    '<div class="grow"><div class="title"><img class="wmimg" src="assets/crew-wordmark-blue.svg" alt="CREW"></div><div class="sub">'+(S&&S.configured?esc(S.monthLabel)+(COACH?' · режим тренера':''):'не подключено')+'</div></div>'+
     '<button class="ib" onclick="openSettings()" aria-label="Настройки">'+IC.gear+'</button></div>'+
     tabs+'</div>';
 
@@ -1065,7 +1065,7 @@ function metric(ic,label,value,caption,click,kind){
 function renderHome(){
   var st=homeStats(hb), mp=monthPay(hb), nl=activeLeads().length, tk=homeTasks(hb);
   var names=hb>=0?[branches()[hb]]:branches();
-  var h='<div class="content home overview"><header class="mast"><img src="assets/crew-wordmark-blue.svg" alt="CREW">'+
+  var h='<div class="content home overview"><header class="mast"><strong class="overview-title">Главная</strong><img src="assets/crew-wordmark-blue.svg" alt="CREW">'+
     '<span>'+esc(humanDate(today()))+(isOnline()?'':' · офлайн')+'</span><button class="ib" onclick="openSettings()" aria-label="Настройки">'+IC.gear+'</button></header>'+
     scopeBar(hb,'setHB')+missingNotice(st.missing)+
     '<section class="hub"><button class="income-panel" onclick="paySeg=\'log\';go(\'pay\')">'+orbitArt()+
@@ -1254,7 +1254,7 @@ function renderPay(){
         var k=r.k;
         return '<article class="debt-row"><button class="debt-person"'+childAttrs(r)+' onclick="openScoped(this,false)">'+avatar(k.name)+
           '<span><strong>'+esc(k.name)+'</strong><small>'+esc(r.branch)+' · '+esc(k.group)+'</small></span></button>'+
-          '<div class="debt-actions"><b>'+rub(-k.remainder)+'</b><button'+childAttrs(r)+' onclick="openScoped(this,true)" aria-label="Внести оплату для '+esc(k.name)+'">Оплата</button></div></article>';
+          '<div class="debt-actions"><b>'+rub(-k.remainder)+'</b><button'+childAttrs(r)+' onclick="openScoped(this,true)" aria-label="Внести оплату · '+esc(k.name)+'">Оплата</button></div></article>';
       }).join('')+'</div>';
   }
   $('app').innerHTML=h+'</div>'+navHtml('pay');
@@ -1686,7 +1686,7 @@ function sheet(html, key){
     var sh=b.querySelector('.sheet'); sh.setAttribute('role','dialog'); sh.setAttribute('aria-modal','true'); swipeSheet(sh); }
   sheetKey=key||'x'; a11y();
 }
-function closeSheet(){ detailBranch=null; var b=$('bk'); if(b) b.remove(); sheetKey=null; }
+function closeSheet(){ payStudent=null; detailBranch=null; var b=$('bk'); if(b) b.remove(); sheetKey=null; }
 /** Свайп вниз по карточке — закрыть (как в обычных приложениях). */
 function swipeSheet(el){
   var y0=null, dy=0, moving=false;
@@ -1780,21 +1780,40 @@ function share(id){
 }
 
 // ======== оплата ========
-var ptype='abon';
+var ptype='abon', payStudent=null;
 function openPay(id){
-  var k=kid(id); if(!k)return; ptype=k.payType==='РАЗОВОЕ'?'single':'abon';
+  var k=kid(id); if(!k)return; payStudent={id:id,branch:bname(),scope:S.scope}; ptype=k.payType==='РАЗОВОЕ'?'single':'abon';
   sheet('<h2>Оплата</h2><div class="sub">'+esc(k.name)+' · '+esc(bname())+' · сейчас '+(k.remainder<0?'долг '+rub(-k.remainder):'остаток '+rub(k.remainder))+'</div><div style="height:12px"></div>'+
     '<div class="pick" id="pp"><button data-t="abon" onclick="setP(\'abon\')">Абонемент</button><button data-t="single" onclick="setP(\'single\')">Разовое · '+rub(S.config.singlePrice)+'</button></div>'+
     '<div class="field" id="pcw"><label for="pc">Сколько занятий</label><input id="pc" type="number" inputmode="numeric" min="1" value="'+(B().dates.length||8)+'" oninput="psum()"></div>'+
+    '<div id="forecast" class="pay-forecast" aria-live="polite"></div>'+
     '<button class="btn g" id="pg" onclick="doPay(\''+id+'\')"></button><button class="btn q" onclick="openKid(\''+id+'\')">Назад</button>', 'pay');
   setP(ptype);
 }
 function setP(t){ ptype=t; document.querySelectorAll('#pp button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-t')===t); }); $('pcw').hidden=t!=='abon'; psum(); }
-function psum(){ var n=Math.max(1,Number($('pc').value)||1), s=ptype==='abon'?n*S.config.abonPrice:S.config.singlePrice;
-  $('pg').textContent='Записать · '+rub(s)+(ptype==='abon'?' ('+n+' × '+rub(S.config.abonPrice)+')':''); }
+function psum(){
+  var single=ptype==='single', n=single?1:Number($('pc').value);
+  var price=single?S.config.singlePrice:S.config.abonPrice;
+  var k=payStudent && childAt(payStudent.branch,payStudent.id);
+  var valid=k && Number.isSafeInteger(n) && n>0 && Number.isFinite(n*price);
+  $('pg').disabled=!valid;
+  $('pg').textContent=valid?'Записать · '+rub(n*price)+(single?'':' ('+n+' × '+rub(price)+')'):'Проверьте количество';
+  var note=$('forecast'); if(!note)return;
+  if(!valid){note.textContent='Введите целое число занятий от 1.';return;}
+  var after=k.balance+n*price-k.visits*price;
+  var exact=price>0?-k.remainder/price:0;
+  note.innerHTML=(k.price!==price && k.visits?'Изменится цена всех посещений месяца. ':'')+
+    (after<0?'Останется долг '+rub(-after):after>0?'После оплаты останется '+rub(after):'После оплаты остаток 0 ₽')+
+    (!single && k.price===price && Number.isSafeInteger(exact) && exact>0 && exact!==n ?
+      '<button type="button" onclick="fillDebt('+exact+')">Подставить сумму долга · '+rub(-k.remainder)+'</button>':'');
+}
+function fillDebt(n){$('pc').value=String(n);psum();}
 var paying={};
 function doPay(id){
   var n=ptype==='abon'?Number($('pc').value):1, branch=bname(), key=JSON.stringify([branch,id]);
+  if(payStudent && (payStudent.id!==id || payStudent.branch!==branch || payStudent.scope!==S.scope)){
+    toast('Откройте оплату заново и проверьте филиал');return;
+  }
   if(!Number.isSafeInteger(n)||n<1){toast('Укажите целое число занятий');return;}
   function same(it){return it.action==='addPayment' && it.params[0]===branch && it.params[1]===id;}
   if(paying[key] || queueGet().some(same) || failedGet().some(same)){
