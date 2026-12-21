@@ -15,6 +15,7 @@ try { COACH = localStorage.getItem('bk72_role') === 'coach'; } catch (e) {}
   if (COACH && API===o.u && KEY===o.k) return;                               // уже настроено этой же ссылкой
   if (API && !COACH && KEY && KEY!==o.k &&
       !confirm('Это ссылка для тренера. Переключить это устройство в режим тренера?\n\nПолный доступ на этом устройстве отключится — вернуть его можно, введя адрес и ключ в настройках.')) return;
+  if (!(COACH && API===o.u) && hasUnresolved()){ alert('Сначала сверьте неотправленные записи в настройках.'); return; }
   API = o.u; KEY = o.k; COACH = true;
   try {
     localStorage.setItem('bk72_apiUrl', API); localStorage.setItem('bk72_key', KEY); localStorage.setItem('bk72_role', 'coach');
@@ -41,13 +42,28 @@ function setDown(v){
   netDown = v;
   if ((branchScreen(screen)||screen==='more') && !loading) render();             // обновить значок «офлайн»
 }
-function api(action, params, timeout, force, requestId){
-  if (!API) return Promise.reject(mkErr('Сервер не подключён — откройте Настройки'));
+function contextNow(){
+  return {scope:S && S.scope, endpoint:API, singlePrice:S && S.config && S.config.singlePrice, abonPrice:S && S.config && S.config.abonPrice};
+}
+function hasUnresolved(){
+  try{
+    return !!(flushing || pending || (sending && sending.length) ||
+      ['bk72_queue','bk72_sending','bk72_failed'].some(function(key){
+        var a=JSON.parse(localStorage.getItem(key)||'[]'); return !Array.isArray(a)||a.length;
+      }));
+  }catch(e){return true;}
+}
+function api(action, params, timeout, force, requestId, context, target){
+  context=context||contextNow();
+  if (!target && action!=='getAppData' && (!context.scope || context.endpoint!==API))
+    return Promise.reject(mkErr('Обновите данные и проверьте подключение','http'));
+  if (!target && action!=='getAppData' && (localStorage.getItem('bk72_apiUrl')!==API || localStorage.getItem('bk72_key')!==KEY)) return Promise.reject(mkErr('Подключение изменилось. Перезагрузите приложение.','http'));
+  if (!API && !target) return Promise.reject(mkErr('Сервер не подключён — откройте Настройки'));
   if (!navigator.onLine) return Promise.reject(mkErr('Нет интернета (offline)', 'net'));          // без сети не ждём таймаут
   if (netDown && !force) return Promise.reject(mkErr('Нет связи с сервером', 'net'));              // связь только что пропала — не зависаем
   var ctl = window.AbortController ? new AbortController() : null, timer = null;
   if (ctl) timer = setTimeout(function(){ ctl.abort(); }, timeout || 25000);   // чтобы запрос не висел вечно
-  return fetch(API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, signal: ctl?ctl.signal:undefined, body:JSON.stringify({action:action, params:params||[], key:KEY, requestId:requestId||''}) })
+  return fetch(target?target.url:API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, signal: ctl?ctl.signal:undefined, body:JSON.stringify({action:action, params:params||[], key:target?target.key:KEY, requestId:requestId||'', scope:context.scope, singlePrice:context.singlePrice, abonPrice:context.abonPrice}) })
     .then(function(r){
       setDown(false);                                       // сервер ответил — связь есть
       if (r.status===404) throw mkErr('По этому адресу ничего нет (404). В Apps Script: Развернуть → Управление развертываниями → возьмите АКТИВНОЕ развертывание и скопируйте «URL веб-приложения», он заканчивается на /exec.', 'http');
@@ -56,9 +72,13 @@ function api(action, params, timeout, force, requestId){
       if (!r.ok) throw mkErr('Сервер ответил ' + r.status, 'http');
       return r.text().then(function(t){
         var d; try { d = JSON.parse(t); } catch (x) { throw mkErr('Сервер вернул не тот ответ — похоже на временный сбой Google', 'transient'); }
-        if (d && d.ok) return d.result;
+        if (d && d.ok) {
+          if(action==='getAppData' && !(d.result && (d.result.unchanged || d.result.scope)))
+            throw mkErr('Требуется обновление Apps Script','http');
+          return d.result;
+        }
         var e = (d && d.error) || 'Ошибка сервера';
-        if (d && d.needKey) { needKey = true; }
+        if (!target && d && d.needKey) { needKey = true; }
         if (/Неизвестное действие/i.test(e)) e = 'Таблица отвечает старым кодом. В Apps Script: Развернуть → Управление развертываниями → карандаш → Версия: Новая версия → Развернуть.';
         throw mkErr(e, 'http');
       });
@@ -83,25 +103,39 @@ function cacheNow(){
 window.addEventListener('pagehide', cacheNow);
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState==='hidden') cacheNow(); });
 function cacheLoad(){ try{ var v=JSON.parse(localStorage.getItem('bk72_data')||'null'); return v&&v.d?v:null; }catch(e){ return null; } }
-function queueGet(){ try{ var a=JSON.parse(localStorage.getItem('bk72_queue')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
-function queueSet(a){ try{ localStorage.setItem('bk72_queue', JSON.stringify(a)); }catch(e){} }
+function readList(key){
+  var a=JSON.parse(localStorage.getItem(key)||'[]');
+  if(!Array.isArray(a)) throw Error('Проверьте локальные данные');
+  return a;
+}
+function writeList(key,a){
+  try{ localStorage.setItem(key,JSON.stringify(a)); }
+  catch(e){ throw mkErr('Нет места для сохранения. Не очищайте данные приложения.','http'); }
+}
+function queueGet(){ return readList('bk72_queue'); }
+function queueSet(a){ writeList('bk72_queue',a); }
 /** В очередь; повторная отметка того же ребёнка в тот же день заменяет прежнюю (уходит только последнее решение). */
-function queueAdd(action, params, requestId){
+function queueAdd(action, params, requestId, ctx){
+  ctx=ctx||contextNow();
+  if(!ctx.scope || ctx.endpoint!==API) throw Error('Не подтверждена таблица');
+  requestId=requestId||('bk72-'+Date.now()+'-'+Math.random().toString(36).slice(2));
   var a=queueGet(), from=flushing?1:0;                      // первую запись при отправке не трогаем
   if (action==='setAttendance'){
     for (var i=a.length-1;i>=from;i--){
       var p=a[i].params;
-      if (a[i].action===action && p[0]===params[0] && p[1]===params[1] && p[2]===params[2]){ a[i].params=params; a[i].requestId=requestId||a[i].requestId||''; queueSet(a); return; }
+      if (a[i].context && a[i].context.scope===ctx.scope && a[i].context.endpoint===ctx.endpoint && a[i].action===action && p[0]===params[0] && p[1]===params[1] && p[2]===params[2]){ a[i].params=params; a[i].requestId=requestId||a[i].requestId||''; queueSet(a); return; }
     }
   }
-  a.push({action:action, params:params, requestId:requestId||'', t:Date.now()}); queueSet(a);
+  a.push({context:ctx, action:action, params:params, requestId:requestId, t:Date.now()}); queueSet(a);
 }
 function queueCount(){ return queueGet().length; }
-function failedGet(){ try{ var a=JSON.parse(localStorage.getItem('bk72_failed')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
-function failedAdd(it, msg){
-  if (!it) return;
-  var a=failedGet(); a.push({action:it.action, params:it.params, t:it.t||Date.now(), msg:String(msg||'')});
-  try{ localStorage.setItem('bk72_failed', JSON.stringify(a.slice(-30))); }catch(e){}
+function failedGet(){ return readList('bk72_failed'); }
+function failedAdd(it,msg){
+  if(!it) return;
+  var a=failedGet();
+  if(it.requestId && a.some(function(f){return f.requestId===it.requestId;})) return;
+  a.push(Object.assign({},it,{msg:String(msg||'Проверьте запись')}));
+  writeList('bk72_failed',a);
 }
 
 var flushing=false, flushTimer=null;
@@ -121,7 +155,7 @@ function recover(){
 }
 /** Отправляет отложенное строго по порядку; вызывается при появлении связи. */
 function flush(){
-  if (flushing || !API || !navigator.onLine) return Promise.resolve(0);
+  if (flushing || sending.length || !API || !navigator.onLine) return Promise.resolve(0);
   if (!queueCount()) return Promise.resolve(0);
   flushing=true;
   var sent=0, retry=false;
@@ -129,59 +163,63 @@ function flush(){
     var list=queueGet();
     if (!list.length) return Promise.resolve();
     var it=list[0];
-    return api(it.action, it.params, 20000, true, it.requestId).then(function(){
-      sent++; retryDelay=8000;
-      var rest=queueGet(); rest.shift(); queueSet(rest); return step();
-    }, function(e){
-      if (needKey){ toast(e.message); return; }              // не потеряем отметки: дождёмся ключа
-      if (netErr(e)){                                        // связи нет или Google барахлит — оставляем в очереди
-        if (e.transient){
-          var r2=queueGet();
-          if (r2[0]){
-            r2[0].tries=(r2[0].tries||0)+1;
-            if (r2[0].tries>=6){ failedAdd(r2.shift(), e.message); queueSet(r2); toast('Не удалось отправить: '+e.message); return step(); }
-            queueSet(r2);
-          }
-        }
-        retry=true; return;
-      }
-      var rest=queueGet(), bad=rest.shift(); queueSet(rest); failedAdd(bad, e.message);   // сервер отказал — не крутим вечно, но и не теряем бесследно
-      toast('Не удалось отправить: '+e.message);
+    function removeFirst(){
+      var rest=queueGet();
+      if(JSON.stringify(rest[0])!==JSON.stringify(it)) throw Error('Очередь изменилась. Проверьте другие вкладки.');
+      rest.shift(); queueSet(rest);
+    }
+    function review(msg){
+      failedAdd(it,msg); removeFirst();
+      toast('Сверьте запись в настройках. '+msg);
       return step();
+    }
+    if(!it.context || !it.context.scope || it.context.endpoint!==API || !it.requestId || !QUEUEABLE[it.action])
+      return Promise.resolve().then(function(){return review('Старая запись без подтверждённой таблицы или месяца');});
+    return api(it.action,it.params,30000,true,it.requestId,it.context).then(function(){
+      removeFirst(); sent++; retryDelay=8000; return step();
+    },function(e){
+      if(needKey){toast(e.message);return;}
+      if(netErr(e)){retry=true;return;}
+      return review(e.message);
     });
   };
-  return step().then(function(){
+  return Promise.resolve().then(step).then(function(){
     flushing=false;
     if (retry){ retryDelay=Math.min(retryDelay*2,60000); kick(retryDelay); }
     if (sent) toast('Отправлено в таблицу: '+sent);
     if (branchScreen(screen)||screen==='more') render();
-    if (sent && !retry && !queueCount()) return load(true);
-  }, function(){ flushing=false; });
+    if (!retry && !queueCount()){ lastSig=""; if(S) S.sig=""; return load(true); }
+  }, function(e){ flushing=false; toast(e.message); });
 }
 /** Запросы, которые уже ушли на сервер, но ответа ещё нет. Если приложение закроют
  *  в эту секунду, отметка потерялась бы: держим их список на устройстве и разбираем при запуске. */
 var sending = [];
-function sendingSave(){ try{ if (sending.length) localStorage.setItem('bk72_sending', JSON.stringify(sending)); else localStorage.removeItem('bk72_sending'); }catch(e){} }
-function sendingAdd(it){ sending.push(it); sendingSave(); }
-function sendingDone(it){ var i=sending.indexOf(it); if (i>=0){ sending.splice(i,1); sendingSave(); } }
-/** Разбор прерванных отправок при запуске: отметку просто повторяем (она идемпотентна — ставит значение,
- *  а не прибавляет), остальное не повторяем вслепую, чтобы не задвоить оплату, а показываем для проверки. */
-function sendingRecover(){
-  var left=[];
-  try{ left=JSON.parse(localStorage.getItem('bk72_sending')||'[]'); }catch(e){}
-  if (!left.length) return;
-  try{ localStorage.removeItem('bk72_sending'); }catch(e){}
-  var n=0, m=0;
-  left.forEach(function(it){
-    if (!it || !it.action) return;
-    if (it.action==='setAttendance'){ queueAdd(it.action, it.params, it.requestId); n++; }
-    else { failedAdd(it, 'Отправка прервалась — проверьте эту запись в таблице'); m++; }
-  });
-  if (n) kick(400);
-  if (n) setTimeout(function(){ toast('Доотправляю '+n+' '+plural(n,'отметку','отметки','отметок')+' с прошлого раза'); }, 900);
-  if (m) setTimeout(function(){ toast('Проверьте в таблице '+m+' '+plural(m,'запись','записи','записей')+' — отправка прерывалась'); }, 2600);
+function checkOutbox(){
+  if(JSON.stringify(readList('bk72_sending'))!==JSON.stringify(sending))
+    throw Error('Операции изменились в другой вкладке. Проверьте синхронизацию.');
 }
-window.addEventListener('pagehide', sendingSave);
+function sendingAdd(it){
+  checkOutbox();
+  writeList('bk72_sending',sending.concat([it])); sending.push(it);
+}
+function sendingDone(it){
+  checkOutbox();
+  var rest=sending.filter(function(x){return x!==it;});
+  writeList('bk72_sending',rest); sending=rest;
+}
+function sendingRecover(){
+  var left=readList('bk72_sending');
+  if(!left.length) return;
+  left.forEach(function(it){
+    if(it.requestId && queueGet().some(function(q){return q.requestId===it.requestId;})) return;
+    if(it.action==='setAttendance' && it.context && it.context.endpoint===API && it.context.scope)
+      queueAdd(it.action,it.params,it.requestId,it.context);
+    else failedAdd(it,'Отправка прервалась. Сверьте с таблицей до повторного ввода.');
+  });
+  writeList('bk72_sending',[]);
+  if(queueCount()) kick(400);
+  if(failedGet().length) setTimeout(function(){alert('Есть прерванные операции. Сверьте их с таблицей.');},800);
+}
 
 var sendChain = Promise.resolve();
 /** Отправка изменения. Все записи идут строго по очереди: офлайн — в очередь, онлайн — сразу,
@@ -191,13 +229,17 @@ function send(action, params){
   // Берём запись на учёт сразу, ещё до того как она дойдёт до сервера: при частых тапах
   // несколько отметок ждут своей очереди, и если приложение закрыть — мы будем знать, что они не ушли.
   var it={action:action, params:params, requestId:(window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('bk72-'+Date.now()+'-'+Math.random().toString(36).slice(2))), t:Date.now()};
-  sendingAdd(it);
-  var enqueue=function(){ sendingDone(it); queueAdd(action, params, it.requestId); kick(netDown ? retryDelay : 0); render(); return { queued:true }; };
+  it.context=contextNow();
+  if(!it.context.scope || monthBusy) return Promise.reject(mkErr('Обновите данные перед записью','http'));
+  try{ sendingAdd(it); }catch(e){ return Promise.reject(e); }
+  var enqueue=function(){ queueAdd(action,params,it.requestId,it.context); sendingDone(it); kick(netDown ? retryDelay : 0); render(); return { queued:true }; };
   var run=function(){
+    if (it.context.endpoint!==API || localStorage.getItem("bk72_apiUrl")!==API || localStorage.getItem("bk72_key")!==KEY){sendingDone(it);throw Error("Проверьте подключение и обновите страницу");}
     if (!API){ sendingDone(it); return Promise.reject(mkErr('Сервер не подключён — откройте Настройки')); }
     if (queueCount() || !isOnline()) return enqueue();
-    return api(action, params, action==='setAttendance' ? 45000 : 25000, false, it.requestId).then(function(r){ sendingDone(it); return r; }, function(e){
+    return api(action, params, action==='setAttendance' ? 45000 : 30000, false, it.requestId,it.context).then(function(r){ sendingDone(it); return r; }, function(e){
       if (netErr(e) && !needKey) return enqueue();
+      if (['addPayment','convertLead','addChild'].indexOf(action)>=0) failedAdd(it,e.message);
       sendingDone(it);
       throw e;
     });
@@ -213,6 +255,7 @@ window.addEventListener('offline', function(){ if (branchScreen(screen)||screen=
 function applyQueue(d, only){
   if (!d || !d.branches) return d;
   queueGet().forEach(function(it){
+    if(!it.context || it.context.endpoint!==API || it.context.scope!==(only && S ? S.scope : d.scope)) return;
     try{
       var p=it.params;
       if (it.action==='convertLead'){
@@ -232,12 +275,7 @@ function applyQueue(d, only){
         var had=!!k.attendance[p[2]];
         if (p[3] && !had){ k.attendance[p[2]]=true; k.visits++; } else if (!p[3] && had){ delete k.attendance[p[2]]; k.visits--; }
         k.remainder=k.balance-k.visits*k.price;
-      } else if (it.action==='addPayment' && k && d.config){
-        var single=p[2]==='single';
-        k.balance+= single ? d.config.singlePrice : (Math.max(1,Number(p[3])||1)*d.config.abonPrice);
-        k.price= single ? d.config.singlePrice : d.config.abonPrice; k.payType= single?'РАЗОВОЕ':'АБОНЕМЕНТ';
-        k.remainder=k.balance-k.visits*k.price;
-      } else if (it.action==='updateChild' && k && p[2]){
+      } else if (it.action==='updateChild' && k && p[2] && p[2].expectedBalance===k.balance){
         var f=p[2]; k.name=f.name||k.name; k.group=f.group||k.group; k.phone1=f.phone1; k.phone2=f.phone2; k.payType=f.payType||k.payType;
         k.price=Number(f.price)||k.price; k.balance=Number(f.balance)||0; k.remainder=k.balance-k.visits*k.price;
       } else if (it.action==='addChild' && d.config){
@@ -998,15 +1036,20 @@ function doBalanceAdjust(id){
   var pendingKey='bk72_adjust_'+encodeURIComponent(branch)+'_'+encodeURIComponent(id), requestId='';
   try {
     var saved=JSON.parse(localStorage.getItem(pendingKey)||'null');
+    if(saved && saved.scope!==S.scope){
+      toast('Сначала сверьте предыдущую корректировку с журналом');$('bago').disabled=false;return;
+    }
     if(saved&&Number(saved.delta)===delta&&String(saved.reason)===reason) requestId=String(saved.id||'');
   } catch(e) {}
   if(!requestId) {
     requestId=(window.crypto&&crypto.randomUUID?crypto.randomUUID():('bk72-adj-'+Date.now()+'-'+Math.random().toString(36).slice(2)));
-    try{localStorage.setItem(pendingKey,JSON.stringify({id:requestId,delta:delta,reason:reason}));}catch(e){}
+    try{localStorage.setItem(pendingKey,JSON.stringify({id:requestId,scope:S.scope,delta:delta,reason:reason}));}catch(e){
+      toast('Не удалось сохранить номер операции');$('bago').disabled=false;return;
+    }
   }
   begin();
   api('adjustBalance',[branch,id,delta,reason,requestId],30000,false,requestId).then(function(r){
-    var k=kid(id); if(k&&r){k.balance=r.balance;k.price=r.price;k.remainder=r.remainder;k.visits=r.visits;}
+    var k=kid(id); if(k&&r&&r.balance!==undefined){k.balance=r.balance;k.price=r.price;k.remainder=r.remainder;k.visits=r.visits;}
     cacheSave(S); payLog=null; payLogAt=0; delete kidLog[id];
     try{localStorage.removeItem('bk72_paylog');localStorage.removeItem(pendingKey);}catch(e){}
     closeSheet(); render(); openKid(id); loadPayLog(true); toast('Баланс скорректирован на '+(delta>0?'+':'')+rub(delta));
@@ -1210,6 +1253,7 @@ function delLead(id){
   if(!confirm('Удалить запись?')) return;
   var l0=lead(id);
   if (isTmp(id)){
+    if (flushing){toast('Дождитесь отправки');return;}
     if (l0) dropQueuedLead(l0);
     S.leads=(S.leads||[]).filter(function(x){ return x.id!==id; });
     cacheSave(S); closeSheet(); render(); toast('Удалено'); return;
@@ -1265,9 +1309,7 @@ function doJoin(id){
     cacheSave(S); closeSheet(); render(); toast(initialCount?'Зачислен(а), первый платёж '+rub(initialAmount):'Зачислен(а) в «'+g+'»');
   };
   if (isTmp(id)){
-    dropQueuedLead(l);
-    queueAdd('addChild',[branch,l.name,g,l.phone||'','',type,initialCount]);
-    applyLocal(); end(); flush(); return;
+    end(); toast('Сначала дождитесь отправки заявки в таблицу.'); return;
   }
   send('convertLead',[id,g,type,initialCount]).then(function(r){
     if (r && r.queued){ applyLocal(); return; }
@@ -1551,21 +1593,28 @@ function openPay(id){
 function setP(t){ ptype=t; document.querySelectorAll('#pp button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-t')===t); }); $('pcw').hidden=t!=='abon'; psum(); }
 function psum(){ var n=Math.max(1,Number($('pc').value)||1), s=ptype==='abon'?n*S.config.abonPrice:S.config.singlePrice;
   $('pg').textContent='Записать · '+rub(s)+(ptype==='abon'?' ('+n+' × '+rub(S.config.abonPrice)+')':''); }
+var paying={};
 function doPay(id){
-  var n=ptype==='abon'?Math.max(1,Number($('pc').value)||1):1, branch=bname();
-  var amount = ptype==='abon' ? n*S.config.abonPrice : S.config.singlePrice;
-  var k=kid(id);                                        // засчитываем сразу
-  if(k){ k.balance+=amount; k.price=ptype==='single'?S.config.singlePrice:S.config.abonPrice;
-         k.payType=ptype==='single'?'РАЗОВОЕ':'АБОНЕМЕНТ'; k.remainder=k.balance-k.visits*k.price; }
-  cacheSave(S); render(); openKid(id); toast('Оплата записана · '+rub(amount));
-  begin();
-  send('addPayment',[branch,id,ptype,n]).then(function(r){
-    if (r && r.queued) return;                          // уйдёт при появлении связи
-    var kk=kid(id);
-    if(kk && r && r.balance!==undefined){ kk.balance=r.balance; kk.price=r.price; kk.remainder=r.remainder; kk.visits=r.visits; }
-    cacheSave(S); render(); refreshSheet(); delete kidLog[id]; loadPayLog(true);
-  }).catch(function(e){ toast('Не записалось в таблицу: '+e.message); }).then(function(){ end(); });
+  var n=ptype==='abon'?Number($('pc').value):1, branch=bname(), key=JSON.stringify([branch,id]);
+  if(!Number.isSafeInteger(n)||n<1){toast('Укажите целое число занятий');return;}
+  function same(it){return it.action==='addPayment' && it.params[0]===branch && it.params[1]===id;}
+  if(paying[key] || queueGet().some(same) || failedGet().some(same)){
+    toast('Предыдущая оплата ещё не подтверждена. Проверьте настройки.'); return;
+  }
+  paying[key]=true; begin(); closeSheet();
+  return send('addPayment',[branch,id,ptype,n]).then(function(r){
+    if(r && r.queued){toast('Оплата в очереди. Баланс изменится после подтверждения.');return;}
+    var k=branch===bname() && kid(id);
+    if(k && r && r.balance!==undefined){
+      k.balance=r.balance; k.price=r.price; k.remainder=r.remainder; k.visits=r.visits;
+      cacheSave(S); render(); refreshSheet();
+    }
+    delete kidLog[id]; loadPayLog(true);
+    toast(r && r.duplicate?'Эта оплата уже учтена':'Оплата подтверждена таблицей');
+  }).catch(function(e){toast('Оплата не подтверждена. '+e.message);})
+    .finally(function(){delete paying[key];end();if(S)S.sig='';lastSig='';if(isOnline())kickReload();});
 }
+function kickReload(){setTimeout(function(){if(!pending)load(true);},100);}
 
 // ======== добавить / изменить ========
 /** Группы тегами над полем — один тап, без выпадающих списков. */
@@ -1623,7 +1672,7 @@ function openEdit(id){
     '<div class="field"><label for="e2">Второй телефон</label><input id="e2" type="tel" value="'+esc(k.phone2)+'"></div>'+
     '<div class="field"><label>Как платит</label><div class="pick" id="et"><button class="'+(k.payType!=='РАЗОВОЕ'?'on':'')+'" data-t="abon" onclick="setE(\'abon\')">Абонемент</button><button class="'+(k.payType==='РАЗОВОЕ'?'on':'')+'" data-t="single" onclick="setE(\'single\')">Разово</button></div></div>'+
     '<div class="two"><div class="field"><label for="ep">Цена занятия, ₽</label><input id="ep" type="number" inputmode="numeric" value="'+k.price+'"></div>'+
-    '<div class="field"><label for="eb">Баланс, ₽</label><input id="eb" type="number" inputmode="numeric" value="'+k.balance+'"></div></div>'+
+    '<div class="field"><label for="eb">Баланс, ₽</label><input id="eb" data-original="'+k.balance+'" type="number"  inputmode="numeric" value="'+k.balance+'"></div></div>'+
     '<div class="hint" style="margin:-4px 0 12px">Остаток = баланс − занятия × цена.</div>'+
     '<button class="btn p" id="ego" onclick="doEdit(\''+id+'\')">Сохранить</button><button class="btn q" onclick="openKid(\''+id+'\')">Назад</button>', 'edit');
   etype = k.payType==='РАЗОВОЕ' ? 'single' : 'abon';
@@ -1637,13 +1686,14 @@ function setE(t){
 function doEdit(id){
   var f={name:$('en').value.trim(), group:groupVal('eg'), phone1:phoneOut('e1'), phone2:phoneOut('e2'), payType:(etype==='single'?'РАЗОВОЕ':'АБОНЕМЕНТ'), price:$('ep').value, balance:$('eb').value}, branch=bname();
   if(!f.name||!f.group){ toast('Имя и группа обязательны'); return; }
-  var k=kid(id);                                        // применяем сразу, не ждём сервер
-  if(k){ k.name=f.name; k.group=f.group; k.phone1=f.phone1; k.phone2=f.phone2; k.payType=f.payType;
-         k.price=Number(f.price)||k.price; k.balance=Number(f.balance)||0; k.remainder=k.balance-k.visits*k.price; }
-  cacheSave(S); render(); openKid(id); toast('Сохранено');
+  var k=kid(id);
+  if(!k) return;
+  f.expectedBalance=Number($('eb').getAttribute('data-original'));
+  if(f.expectedBalance!==k.balance){toast('Обновите карточку. Баланс изменился.');return;}
   begin();
   send('updateChild',[branch,id,f]).then(function(b){
-    if (b && b.queued) return;                          // уйдёт, когда появится интернет
+    if (b && b.queued){toast('Правка в очереди');closeSheet();return;}
+    closeSheet();
     if (b && b.kids){ putBranch(branch,b); cacheSave(S); render(); refreshSheet(); }
   }).catch(function(e){ toast('Не сохранилось в таблице: '+e.message); }).then(function(){ end(); });
 }
@@ -1677,8 +1727,8 @@ var backTo='main';
 function openSettings(){ closeSheet(); if (screen!=='settings') backTo=(branchScreen(screen)||screen==='more'||screen==='leads')?screen:'main'; screen='settings'; render(); }
 function closeSettings(){ screen = (session || !S || !S.configured) ? (backTo||'main') : 'start'; render(); load(true); }
 function coachExit(){
-  var pending=queueCount();
-  if (pending) { alert('Нельзя выйти: '+pending+' '+plural(pending,'отметка ещё не отправлена','отметки ещё не отправлены','отметок ещё не отправлено')+'. Подключитесь к интернету и дождитесь синхронизации.'); return; }
+  var exitPending=hasUnresolved()?Math.max(1,queueCount()):0;
+  if (exitPending) { alert('Нельзя выйти: '+exitPending+' '+plural(exitPending,'отметка ещё не отправлена','отметки ещё не отправлены','отметок ещё не отправлено')+'. Подключитесь к интернету и дождитесь синхронизации.'); return; }
   if (!confirm('Выйти из режима тренера на этом устройстве? Чтобы вернуться, понадобится ссылка от руководителя.')) return;
   try { ['bk72_role','bk72_apiUrl','bk72_key','bk72_data','bk72_session','bk72_queue','bk72_sending'].forEach(function(k){ localStorage.removeItem(k); }); } catch (e) {}
   location.replace(location.pathname);
@@ -1686,6 +1736,10 @@ function coachExit(){
 function renderCoachSettings(){
   var qn=queueCount();
   var h='<div class="top"><div class="row"><button class="ib" onclick="closeSettings()" aria-label="Назад">'+IC.back+'</button><div class="title">Режим тренера</div></div></div><div class="content">';
+  var review=failedGet().filter(function(f){return f.action==='setAttendance';});
+  if(review.length) h+='<div class="panel"><h3>Сверьте отметки с руководителем</h3>'+
+    review.map(function(f){return '<p>'+esc(f.params.slice(0,3).join(' · '))+' · '+(f.params[3]?'был':'снять')+'</p>';}).join('')+
+    (review.length===failedGet().length?'<button class="btn q" onclick="clearFailed()">Завершить сверку</button>':'')+'</div>';
   if (needKey) h+='<div class="err">Ссылка больше не действует: руководитель выдал новую. Попросите новую ссылку и откройте её на этом телефоне.</div>';
   h+='<div class="panel"><h3>Что доступно</h3><p>Выбрать филиал и дату занятия и отметить, кто пришёл. Отмечать можно сегодня и вчера.</p>'+
     '<p>Оплаты, балансы, телефоны, заявки и настройки в этом режиме закрыты.</p>'+
@@ -1714,7 +1768,7 @@ function renderSettings(){
   var fl=failedGet();
   if (fl.length){
     var AN={setAttendance:'Отметка',addPayment:'Оплата',updateChild:'Правка ребёнка',addLead:'Новая запись',addChild:'Новый ребёнок',moveChild:'Порядок в списке',deleteLead:'Удаление записи',convertLead:'Зачисление'};
-    h+='<div class="panel"><h3>Не ушло в таблицу <span class="st no">'+fl.length+'</span></h3><p>Эти изменения таблица не приняла. Проверьте их в таблице вручную.</p>'+
+    h+='<div class="panel"><h3>Не ушло в таблицу <span class="st no">'+fl.length+'</span></h3><p>Проверьте каждую запись и журнал оплат перед повторным вводом. Часть операций могла пройти.</p>'+
       fl.slice().reverse().map(function(f){ var d=new Date(f.t||Date.now());
         return '<div class="hint" style="margin-bottom:6px"><b>'+esc(AN[f.action]||f.action)+'</b> · '+pad(d.getDate())+'.'+pad(d.getMonth()+1)+' '+pad(d.getHours())+':'+pad(d.getMinutes())+'<br>'+esc((f.params||[]).filter(function(x){return typeof x!=='object';}).join(' · '))+'<br><span style="color:var(--bad)">'+esc(f.msg)+'</span></div>'; }).join('')+
       '<button class="btn q" onclick="clearFailed()">Очистить список</button></div>';
@@ -1776,7 +1830,7 @@ function resetCoach(){
   api('resetCoachKey',[],30000).then(function(r){ S.coachKey=r.coachKey; cacheSave(S); openCoachAccess(); toast('Готово — отправьте тренеру новую ссылку'); })
     .catch(function(e){ toast('Ошибка: '+e.message); }).then(function(){ end(); });
 }
-function clearFailed(){ try{ localStorage.removeItem('bk72_failed'); }catch(e){} renderSettings(); }
+function clearFailed(){ if(!confirm('Все операции сверены с таблицей? Удалить локальный список для проверки?'))return; try{ localStorage.removeItem('bk72_failed'); }catch(e){} renderSettings(); }
 function copyForm(){
   var u=API||'';
   if(!u){ toast('Сначала укажите адрес сервера'); return; }
@@ -1797,7 +1851,7 @@ function testApi(){
     return;
   }
   var tctl=window.AbortController?new AbortController():null; if(tctl) setTimeout(function(){ tctl.abort(); },15000);
-  fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},signal:tctl?tctl.signal:undefined,body:JSON.stringify({action:'getAppData',params:[true],key:(($('sk')&&$('sk').value.trim())||KEY||'')})})
+  fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},signal:tctl?tctl.signal:undefined,body:JSON.stringify({action:'getAppData',params:[true,'',true],key:(($('sk')&&$('sk').value.trim())||KEY||'')})})
     .then(function(r){ return r.text().then(function(t){ return {s:r.status,t:t}; }); })
     .then(function(x){
       if (x.s===404){ e.innerHTML='<b style="color:var(--bad)">404 — развертывания по этому адресу нет.</b> Скорее всего оно архивировано или скопирован адрес тестового запуска (/dev). Возьмите активное развертывание и адрес на /exec.'; return; }
@@ -1810,14 +1864,33 @@ function testApi(){
     .catch(function(err){ if(e) e.innerHTML='<b style="color:var(--bad)">Не достучался:</b> '+esc(err.message)+'. Проверьте интернет и адрес.'; });
 }
 function saveApi(){
-  try{ KEY=($('sk')?$('sk').value.trim():KEY); localStorage.setItem('bk72_key', KEY); }catch(e){}
-  needKey=false;
-  var u=$('sa').value.trim().replace(/\/$/,'');
-  if(!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(u)){ toast('Нужна ссылка вида https://script.google.com/macros/s/…/exec'); return; }
-  API=u; try{localStorage.setItem('bk72_apiUrl',u);}catch(e){}
-  toast('Проверяем…');
-  api('getAppData',[],25000,true).then(function(d){ adopt(d); lastSig=''; lastLoad=Date.now(); sel={}; renderSettings(); toast('Готово: '+d.ssName); flush(); })
-    .catch(function(e){ renderSettings(); toast('Сервер не отвечает: '+e.message); });
+  var u=$('sa').value.trim().replace(/\/$/,''), key=$('sk')?$('sk').value.trim():KEY;
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(u)){toast('Проверьте адрес Apps Script');return;}
+  if((u!==API && hasUnresolved()) || pending || flushing){toast('Сначала завершите синхронизацию и сверку');return;}
+  toast('Проверяем подключение…');
+  return api('getAppData',[true,'',true],30000,true,'',null,{url:u,key:key}).then(function(info){
+    if(!info.scope || info.role!=='owner') throw Error('Проверьте доступ владельца');
+    if(S && S.scope && info.scope!==S.scope && hasUnresolved()) throw Error('Сначала сверьте записи');
+    if(!confirm('Подключить таблицу «'+info.ssName+'», '+info.monthLabel+'?')) return;
+    return api('getAppData',[],30000,true,'',null,{url:u,key:key}).then(function(d){
+    if(info.scope!==d.scope)throw Error('Таблица изменилась');
+    if(!d.scope || d.role==='coach') throw Error('Нужен доступ владельца');
+    if((u!==API && hasUnresolved()) || pending || flushing) throw Error('Есть неотправленные изменения');
+    var oldUrl=API, oldKey=KEY;
+    try{
+      localStorage.setItem('bk72_apiUrl',u); localStorage.setItem('bk72_key',key);
+      if(u!==API){
+        localStorage.removeItem('bk72_data');localStorage.removeItem('bk72_paylog');
+        localStorage.removeItem('bk72_session'); session=null; payLog=null; kidLog={};
+      }
+    }catch(e){
+      if(oldUrl)localStorage.setItem('bk72_apiUrl',oldUrl);else localStorage.removeItem('bk72_apiUrl');
+      localStorage.setItem('bk72_key',oldKey);throw e;
+    }
+    API=u; KEY=key; needKey=false; adopt(d);cacheNow(); lastSig='';lastLoad=Date.now();sel={};
+    renderSettings();toast('Подключено');flush();
+    });
+  }).catch(function(e){toast('Подключение не изменено. '+e.message);});
 }
 var monthBusy=false;
 function delay(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
@@ -1830,7 +1903,9 @@ function getFresh(tries){
 }
 function newMonth(resume){
   if (monthBusy) return;
+  if(hasUnresolved()){alert('Сначала сверьте очередь и незавершённые операции.');return;}
   if (!S || !S.configured) return;
+  if(!confirm('На всех устройствах завершена синхронизация и сделана копия таблицы?'))return;
   if (S.transition) resume=true;
   if(!confirm(resume?'Завершить начатую смену месяца? Уже обработанные филиалы повторно не трогаются.':'Создать таблицу на следующий месяц и переключить приложение на неё?')) return;
   var was=S.monthLabel, createErr=null;
@@ -1904,7 +1979,8 @@ if ('serviceWorker' in navigator){
     if (ev.data && ev.data.type==='update'){ updateReady=true; if (branchScreen(screen)||screen==='more') render(); }   // новая версия скачана — предложим обновиться, не перезагружая посреди работы
   });
 }
-sendingRecover();
+try{readList('bk72_failed');readList('bk72_queue');sendingRecover();}
+catch(e){alert('Не удалось открыть локальные операции. Не очищайте данные. '+e.message);throw e;}
 var cached = cacheLoad();
 if (cached && API){ S = cached.d; if (S && /^\d{4}-\d{2}-\d{2}$/.test(S.today||'')) SERVER_TODAY=S.today; normalize(S); lastSig = ''; if (bi>=branches().length) bi=0; route(); }   // мгновенный старт из кеша
 render();

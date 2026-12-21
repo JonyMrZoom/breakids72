@@ -84,20 +84,20 @@ var DOW_RU = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'];
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('БРЕЙКИДС72')
-    .addItem('Пересчитать посещения и остатки', 'menuRecalc')
-    .addItem('Починить таблицу (подписи столбцов)', 'menuRepair')
-    .addItem('Обновить календарь по расписанию', 'menuSyncDates')
-    .addItem('Очистить календарь от лишних записей', 'menuCleanCalendar')
-    .addItem('Упорядочить столбцы', 'menuReorder')
-    .addItem('Новый месяц', 'menuNewMonth')
-    .addItem('Показать / скрыть архивы', 'menuShowArchives')
-    .addItem('Обнулить балансы (месяц с нуля)', 'menuZeroBalances')
-    .addItem('Вернуть месяц из архива…', 'menuRestoreMonth')
-    .addItem('Удалить пустые архивы', 'menuCleanArchives')
+    .addItem('Пересчитать посещения и остатки', 'menuRecalc_')
+    .addItem('Починить таблицу (подписи столбцов)', 'menuRepair_')
+    .addItem('Обновить календарь по расписанию', 'menuSyncDates_')
+    .addItem('Очистить календарь от лишних записей', 'menuCleanCalendar_')
+    .addItem('Упорядочить столбцы', 'menuReorder_')
+    .addItem('Новый месяц', 'menuNewMonth_')
+    .addItem('Показать / скрыть архивы', 'menuShowArchives_')
+    .addItem('Обнулить балансы (месяц с нуля)', 'menuZeroBalances_')
+    .addItem('Вернуть месяц из архива…', 'menuRestoreMonth_')
+    .addItem('Удалить пустые архивы', 'menuCleanArchives_')
     .addToUi();
 }
 
-function menuRecalc() {
+function menuRecalc_() {
   cfgDrop_();
   var cfg = config_();
   ensureAutoMonth_(); arrangeSheets_(cfg);
@@ -111,7 +111,7 @@ function menuRecalc() {
 }
 
 /** Календарь = расписание с листа «Настройки»: добавить недостающие дни, убрать лишние пустые. */
-function menuSyncDates() {
+function menuSyncDates_() {
   var cfg = config_(), ui = SpreadsheetApp.getUi(), n = 0;
   var drop = ui.alert('Обновить календарь', 'Добавить недостающие дни по расписанию.\n\nПустые столбцы прежних дней будут удалены, а столбцы с отметками — скрыты, чтобы сохранить историю посещений.', ui.ButtonSet.YES_NO) === ui.Button.YES;
   if (drop && ui.alert('Удалить историю?', 'Удалить также скрытые столбцы со старыми отметками? Посещения в них и их вклад в расчёт баланса будут потеряны.', ui.ButtonSet.YES_NO) === ui.Button.YES) drop = 'all';
@@ -124,7 +124,7 @@ function menuSyncDates() {
 }
 
 /** Убирает из календаря ВСЁ, кроме галочек (включая рукописные пометки). */
-function menuCleanCalendar() {
+function menuCleanCalendar_() {
   var ui = SpreadsheetApp.getUi();
   if (ui.alert('Очистить календарь', 'В столбцах с датами останутся только галочки, любые другие записи будут удалены. Продолжить?', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
   var cfg = config_(), total = 0;
@@ -154,21 +154,25 @@ function cleanCalendar_(sheet, L) {
   return cleaned;
 }
 
-function menuReorder() {
+function menuReorder_() {
   var cfg = config_();
   cfg.branches.forEach(function (b) { reorder_(branchSheet_(b.name), b.name, cfg); });
   SpreadsheetApp.getActive().toast('Столбцы упорядочены: имя, баланс, календарь, остальное');
 }
 
-function menuNewMonth() {
+function menuNewMonth_() {
   var ui = SpreadsheetApp.getUi();
   if (ui.alert('Новый месяц', 'Текущий месяц уйдёт в архивную вкладку, рабочие листы очистятся. Продолжить?', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
-  var r = createNextMonthCopy();
+  var r = createNextMonthCopy_();
   SpreadsheetApp.getActive().toast('Начат месяц: ' + r.newName + (r.problems && r.problems.length ? ' — проверьте: ' + r.problems.join('; ') : ''));
 }
 
 /** Простой триггер — работает по последнему сохранённому коду, без публикации. */
 function onEdit(e) {
+  if (!e || !e.range || typeof e.range.getSheet!=='function') return;
+  return withLock_(function(){return editSheet_(e);});
+}
+function editSheet_(e) {
   try {
     var sh = e.range.getSheet();
     if (sh.getName() === SET_SHEET) {                                 // правка расписания или месяца
@@ -200,13 +204,13 @@ function onEdit(e) {
 // ==================== API ДЛЯ ПРИЛОЖЕНИЯ ====================
 
 var ACTIONS = {
-  getAppData: getAppData, setAttendance: setAttendance, addChild: addChild, updateChild: updateChild,
-  addPayment: addPayment, deletePayment: deletePayment, adjustBalance: adjustBalance, getPaymentLog: getPaymentLog, createNextMonthCopy: createNextMonthCopy,
-  diagnose: diagnose, getLeads: getLeads, addLead: addLead, updateLead: updateLead,
-  deleteLead: deleteLead, convertLead: convertLead, repairSheets: repairSheets, moveChild: moveChild,
-  archives: archiveLabels_, restoreMonth: restoreMonth, zeroBalances: zeroBalances, submitLead: submitLead,
-  enableAuto: function () { return { on: ensureAutoMonth_() }; }, setBranchDays: setBranchDays,
-  taskDone: taskDone, resetCoachKey: resetCoachKey
+  getAppData: getAppData_, setAttendance: setAttendance_, addChild: addChild_, updateChild: updateChild_,
+  addPayment: addPayment_, deletePayment: deletePayment_, adjustBalance: adjustBalance_, getPaymentLog: getPaymentLog_, createNextMonthCopy: createNextMonthCopy_,
+  diagnose: diagnose_, getLeads: getLeads_, addLead: addLead_, updateLead: updateLead_,
+  deleteLead: deleteLead_, convertLead: convertLead_, repairSheets: repairSheets_, moveChild: moveChild_,
+  archives: archiveLabels_, restoreMonth: restoreMonth_, zeroBalances: zeroBalances_, submitLead: submitLead,
+  enableAuto: function () { return { on: ensureAutoMonth_() }; }, setBranchDays: setBranchDays_,
+  taskDone: taskDone_, resetCoachKey: resetCoachKey_
 };
 /** Что разрешено по ключу тренера. Всё остальное сервер отклоняет. */
 var COACH_ACTIONS = { getAppData: 1, setAttendance: 1 };
@@ -214,7 +218,7 @@ var COACH_ACTIONS = { getAppData: 1, setAttendance: 1 };
 function colLetter_(c) { var s = ''; while (c > 0) { var m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = (c - m - 1) / 26; } return s; }
 
 /** Что скрипт видит в таблице — для проверки из приложения. */
-function diagnose() {
+function diagnose_() {
   var ss = SpreadsheetApp.getActive(), cfg = config_(), out = { month: cfg.month.label, sheets: [], branches: [], version: VERSION };
   try {
     out.tzSheet = tz_();
@@ -250,8 +254,8 @@ function doGet(e) {
   var data;
   try { data = formData_(); } catch (err) { data = { month: '', branches: [] }; }
   var html = FORM_HTML
-    .replace('/*DATA*/', JSON.stringify(data))
-    .replace('/*SRC*/', JSON.stringify(src));
+    .replace('/*DATA*/', JSON.stringify(data).replace(/</g,'\\u003c'))
+    .replace('/*SRC*/', JSON.stringify(src).replace(/</g,'\\u003c'));
   return HtmlService.createHtmlOutput(html)
     .setTitle('CREW — запись на пробное занятие')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
@@ -471,59 +475,88 @@ function pruneRequestMarkers_(props) {
   entries.slice(0, entries.length - 400).forEach(function (x) { props.deleteProperty(x.key); });
 }
 
+// Журнал добавляется отдельно. Существующие листы и их столбцы не перестраиваются.
+function reserveOperation_(rid, hash) {
+  var ss = SpreadsheetApp.getActive(), title = '_BK72_operations_v1';
+  var sh = ss.getSheetByName(title);
+  if (!sh) {
+    sh = ss.insertSheet(title);
+    sh.appendRow(['requestId','fingerprint','state','created']);
+    SpreadsheetApp.flush();
+  }
+  if (sh.getRange(1,1,1,4).getValues()[0].join('|') !== 'requestId|fingerprint|state|created')
+    throw new Error('Проверьте служебный журнал операций');
+  var n = sh.getLastRow();
+  var cell = n > 1 && sh.getRange(2,1,n-1,1).createTextFinder('id:'+rid).matchCase(true).matchEntireCell(true).findNext();
+  if (cell) {
+    var old = sh.getRange(cell.getRow(),2,1,2).getValues()[0];
+    if (old[0] !== hash) throw new Error('Конфликт ID операции');
+    if (old[1] !== 'done') throw new Error('Операция требует сверки. Не повторяйте платёж. ID '+rid);
+    return null;
+  }
+  sh.appendRow(['id:'+rid,hash,'pending',new Date()]);
+  SpreadsheetApp.flush();
+  return sh.getRange(n+1,3);
+}
+function scope_(cfg) {
+  return SpreadsheetApp.getActive().getId() + '/' + cfg.month.year + '/' + cfg.month.monthIdx;
+}
+function dispatch_(body) {
+  var action = body.action, params = body.params || [], rid = txt_(body.requestId);
+  if (typeof action !== 'string' || !Object.prototype.hasOwnProperty.call(ACTIONS,action) || !Array.isArray(params))
+    throw new Error('Неизвестное действие');
+  var fn = ACTIONS[action];
+  if (action === 'submitLead') return {ok:true,result:fn(params[0])};
+  CFG_CACHE = null;
+  var cfg = config_(true, true);
+  if (!cfg || !cfg.key || cfg.key === cfg.coachKey) throw new Error('Проверьте ключи в Настройках таблицы');
+  if (txt_(body.key) === cfg.key) ROLE = 'owner';
+  else if (cfg.coachKey && txt_(body.key) === cfg.coachKey) {
+    ROLE = 'coach';
+    if (!COACH_ACTIONS[action]) throw new Error('Для тренера доступны только отметки');
+  } else return {ok:false,needKey:true,error:'Проверьте ключ доступа'};
+  var read = ['getAppData','getPaymentLog','diagnose','getLeads','archives'].indexOf(action)>=0;
+  if (action==='getAppData' && params[2]===true)
+    return {ok:true,result:{scope:scope_(cfg),ssName:SpreadsheetApp.getActive().getName(),monthLabel:cfg.month.label,role:ROLE}};
+  if (!read) {
+    if (body.scope !== scope_(cfg)) throw new Error('Другая таблица или месяц. Обновите приложение и сверьте запись.');
+    if (monthTransition_() && action !== 'createNextMonthCopy') throw new Error('Идёт смена месяца');
+  }
+  if (!IDEMPOTENT_ACTIONS[action]) return {ok:true,result:fn.apply(null,params)};
+  if (!/^[A-Za-z0-9_-]{8,120}$/.test(rid)) throw new Error('Обновите приложение. Нужен ID операции');
+  var hash = requestFingerprint_(action,params);
+  var props = PropertiesService.getScriptProperties(), key = 'bk72_req_'+rid, saved = props.getProperty(key);
+  if (saved) {
+    if (JSON.parse(saved).h !== hash) throw new Error('Конфликт ID операции');
+    if(action==='adjustBalance') return {ok:true,result:fn.apply(null,params)};
+    return {ok:true,result:{duplicate:true}};
+  }
+  var durable = ['addPayment','deletePayment','adjustBalance','convertLead','addChild'].indexOf(action)>=0;
+  if (durable && (action==='addPayment'||action==='convertLead'||action==='addChild') &&
+      (body.singlePrice!==cfg.single || body.abonPrice!==cfg.abon)) throw new Error('Тариф изменился. Проверьте сумму.');
+  var marker = durable && reserveOperation_(rid,hash);
+  if (durable && !marker) {
+    if (action === 'adjustBalance') {
+      var sh = branchSheet_(params[0]), layout = layout_(sh,cfg.month.year);
+      return {ok:true,result:kidResult_(sh,layout,rowById_(sh,layout,params[1]))};
+    }
+    return {ok:true,result:{duplicate:true}};
+  }
+  var result = fn.apply(null,params);
+  SpreadsheetApp.flush();
+  if (durable) { marker.setValue('done'); SpreadsheetApp.flush(); }
+  else {
+    props.setProperty(key,JSON.stringify({h:hash,t:Date.now()}));
+    try { pruneRequestMarkers_(props); } catch(ignore) {}
+  }
+  return {ok:true,result:result};
+}
 function doPost(e) {
   var out;
-  var requestLock = null;
   try {
     var body = JSON.parse(e.postData.contents);
-    var fn = ACTIONS[body.action];
-    if (!fn) throw new Error('Неизвестное действие: ' + body.action + '. Обновите код в таблице.');
-    if (body.action !== 'submitLead') {                          // данные детей — только со своим ключом
-      var need = '', coach = '';
-      try { var c0 = config_(); need = c0 ? c0.key : ''; coach = c0 ? c0.coachKey : ''; }
-      catch (err2) { need = accessKey_(); }
-      ROLE = 'owner';
-      if (coach && txt_(body.key) === coach && txt_(body.key) !== need) {
-        ROLE = 'coach';
-        if (!COACH_ACTIONS[body.action]) {
-          return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Тренерский доступ: доступны только отметки посещения.' }))
-            .setMimeType(ContentService.MimeType.JSON);
-        }
-      } else if (need && txt_(body.key) !== need) {
-        return ContentService.createTextOutput(JSON.stringify({ ok: false, needKey: true,
-          error: 'Нужен ключ доступа. Он в таблице: лист «Настройки», строка «Ключ доступа». Впишите его в приложении: Настройки → Ключ.' }))
-          .setMimeType(ContentService.MimeType.JSON);
-      }
-    }
-
-    var params = body.params || [];
-    var rid = txt_(body.requestId);
-    if (rid && IDEMPOTENT_ACTIONS[body.action]) {
-      if (!/^[A-Za-z0-9_-]{8,120}$/.test(rid)) throw new Error('Некорректный ID операции');
-      requestLock = LockService.getScriptLock();
-      requestLock.waitLock(25000);
-      var props = PropertiesService.getScriptProperties();
-      var markerKey = 'bk72_req_' + rid;
-      var fingerprint = requestFingerprint_(body.action, params);
-      var saved = props.getProperty(markerKey);
-      if (saved) {
-        var previous = JSON.parse(saved);
-        if (previous.h !== fingerprint) throw new Error('ID операции уже использован для другого запроса');
-        out = { ok: true, result: body.action === 'adjustBalance' ? fn.apply(null, params) : { duplicate: true } };
-      } else {
-        var result = fn.apply(null, params);
-        props.setProperty(markerKey, JSON.stringify({ h: fingerprint, t: Date.now() }));
-        pruneRequestMarkers_(props);
-        out = { ok: true, result: result };
-      }
-      requestLock.releaseLock(); requestLock = null;
-    } else {
-      out = { ok: true, result: fn.apply(null, params) };
-    }
-  } catch (err) {
-    if (requestLock) { try { requestLock.releaseLock(); } catch (ignore) {} }
-    out = { ok: false, error: String(err && err.message ? err.message : err) };
-  }
+    out = withLock_(function(){ return dispatch_(body); });
+  } catch(err) { out = {ok:false,error:String(err.message || err)}; }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
@@ -564,10 +597,10 @@ function scheduleSignature_(cfg) {
   });
 }
 
-function config_(noCreate) {
+function config_(noCreate, fresh) {
   if (CFG_CACHE) return CFG_CACHE;                       // в пределах одного запроса
   try {
-    var cc = CacheService.getDocumentCache(), raw = cc && cc.get('cfg');
+    var cc = CacheService.getDocumentCache(), raw = !fresh && cc && cc.get('cfg');
     if (raw) { var o = JSON.parse(raw); o.month.first = new Date(o.month.first); return (CFG_CACHE = o); }
   } catch (e) {}
   var ss = SpreadsheetApp.getActive();
@@ -580,7 +613,7 @@ function config_(noCreate) {
     var k = txt_(r[0]).toLowerCase(), v = r[1];
     // Таблица любит превращать «Ноябрь 2026» в дату 01.11.2026 00:00. Месяц такой даты берём
     // в поясе ТАБЛИЦЫ: в поясе скрипта (часто Москва или Нью-Йорк) это ещё 31 октября.
-    if (k === 'текущий месяц') cfg.month = month_(isDate_(v) ? MONTHS_RU[+Utilities.formatDate(v, tz_(), 'M') - 1] + ' ' + Utilities.formatDate(v, tz_(), 'yyyy') : v);
+    if (k === 'текущий месяц' && txt_(v)) cfg.month = month_(isDate_(v) ? MONTHS_RU[+Utilities.formatDate(v, tz_(), 'M') - 1] + ' ' + Utilities.formatDate(v, tz_(), 'yyyy') : v);
     else if (k.indexOf('разов') === 0) cfg.single = num_(v) || 650;
     else if (k.indexOf('абонемент') === 0) cfg.abon = num_(v) || 500;
     else if (k.indexOf('остаток при смене месяца') === 0) { cfg.carry = /перенос/i.test(txt_(v)); hasCarry = true; }
@@ -618,6 +651,7 @@ function config_(noCreate) {
     }
   });
   cfg.branches.forEach(function (b) { b.addr = cfg.addr[b.name] || ''; b.time = cfg.time[b.name] || ''; });
+  if (fresh && !cfg.month) throw new Error('Проверьте текущий месяц в Настройках');
   if (!cfg.month) cfg.month = month_('');
   CFG_CACHE = cfg;
   try { var c2 = CacheService.getDocumentCache(); if (c2) c2.put('cfg', JSON.stringify(cfg), 30); } catch (e) {}
@@ -627,7 +661,7 @@ function config_(noCreate) {
 function newKey_() { return Utilities.getUuid().replace(/-/g, '').slice(0, 12); }
 
 /** Новый ключ тренера: старая ссылка перестаёт работать. */
-function resetCoachKey() {
+function resetCoachKey_() {
   return withLock_(function () {
     var sh = SpreadsheetApp.getActive().getSheetByName(SET_SHEET), key = newKey_(), row = 0;
     var rows = sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), 1).getValues();
@@ -760,7 +794,18 @@ function phone_(v) {
 }
 /** Запись телефона: сначала текстовый формат ячейки, иначе «+7…» превратится в формулу. */
 function setPhone_(range, val) { range.setNumberFormat('@'); range.setValue(phone_(val)); }
-function withLock_(fn) { var l = LockService.getDocumentLock(); l.waitLock(20000); try { return fn(); } finally { l.releaseLock(); } }
+var insideLock_ = false;
+function withLock_(fn) {
+  if (insideLock_) return fn();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  insideLock_ = true;
+  try { return fn(); }
+  finally {
+    try { SpreadsheetApp.flush(); }
+    finally { insideLock_ = false; lock.releaseLock(); }
+  }
+}
 
 function asDate_(v, year) {
   if (isDate_(v)) return v;
@@ -1096,7 +1141,7 @@ function arrangeSheets_(cfg) {
   return arch.length;
 }
 
-function menuShowArchives() {
+function menuShowArchives_() {
   var ss = SpreadsheetApp.getActive(), cfg = config_(), n = 0, hidden = 0;
   ss.getSheets().forEach(function (sh) {
     var p = sh.getName().split(' — ');
@@ -1149,7 +1194,13 @@ function autoMonthOn_() {
 }
 
 /** Запускается сам 1-го числа: догоняет календарь до текущего месяца. */
-function onMonthStart() {
+function onMonthStart(e) {
+  if (!e || !e.triggerUid || !ScriptApp.getProjectTriggers().some(function(t){
+    return t.getHandlerFunction()==='onMonthStart' && String(t.getUniqueId())===String(e.triggerUid);
+  })) return;
+  return withLock_(advanceMonth_);
+}
+function advanceMonth_() {
   // Без защиты от «двойного нажатия»: если таблица отстала на 2 месяца, догоняем оба подряд
   // (раньше второй шаг падал с ошибкой «Новый месяц уже создан минуту назад»).
   for (var i = 0; i < 3; i++) {
@@ -1168,7 +1219,7 @@ function monthBehind_(cfg) {
 }
 
 /** Обнуляет баланс у всех (месяц с чистого листа). Отметки и остальное не трогает. */
-function zeroBalances() {
+function zeroBalances_() {
   cfgDrop_();
   return withLock_(function () {
     var cfg = config_(), changed = 0;
@@ -1189,15 +1240,15 @@ function zeroBalances() {
   });
 }
 
-function menuZeroBalances() {
+function menuZeroBalances_() {
   var ui = SpreadsheetApp.getUi();
   if (ui.alert('Обнулить балансы', 'У всех детей баланс станет 0 — месяц начнётся с чистого листа. Отметки, группы и телефоны останутся. Продолжить?', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
-  var r = zeroBalances();
+  var r = zeroBalances_();
   SpreadsheetApp.getActive().toast(r.zeroed ? 'Обнулено балансов: ' + r.zeroed : 'Все балансы уже нулевые');
 }
 
 /** Меняет дни тренировок филиала (из приложения) и сразу пересобирает календарь. */
-function setBranchDays(branch, days, force) {
+function setBranchDays_(branch, days, force) {
   return withLock_(function () {
     var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(SET_SHEET);
     if (!sh) throw new Error('Нет листа «Настройки»');
@@ -1222,7 +1273,7 @@ function setBranchDays(branch, days, force) {
       var cache = CacheService.getDocumentCache();
       if (cache) { cache.put('schedule_sig', scheduleSignature_(cfg), 21600); cache.put('maint', '1', 120); }
     } catch (e) {}
-    return getAppData();
+    return getAppData_();
   });
 }
 
@@ -1240,7 +1291,7 @@ function archiveLabels_() {
 }
 
 /** Делает архивный месяц снова рабочим (если «Новый месяц» нажали лишний раз). */
-function restoreMonth(label, dropLater) {
+function restoreMonth_(label, dropLater) {
   return withLock_(function () {
     if (monthTransition_()) throw new Error('Не закончена смена месяца — сначала нажмите «Новый месяц» ещё раз, чтобы она завершилась');
     var ss = SpreadsheetApp.getActive(), cfg = config_();
@@ -1291,7 +1342,7 @@ function restoreMonth(label, dropLater) {
   });
 }
 
-function menuRestoreMonth() {
+function menuRestoreMonth_() {
   var ui = SpreadsheetApp.getUi(), list = archiveLabels_();
   if (!list.length) { SpreadsheetApp.getActive().toast('Архивных вкладок нет'); return; }
   var res = ui.prompt('Вернуть месяц из архива',
@@ -1300,12 +1351,12 @@ function menuRestoreMonth() {
   var label = txt_(res.getResponseText());
   if (!label) return;
   var drop = ui.alert('Лишние архивы', 'Удалить архивные вкладки месяцев ПОСЛЕ «' + label + '»? (обычно это пустышки от лишних нажатий)', ui.ButtonSet.YES_NO) === ui.Button.YES;
-  restoreMonth(label, drop);
+  restoreMonth_(label, drop);
   SpreadsheetApp.getActive().toast('Рабочий месяц снова: ' + label);
 }
 
 /** Удаляет архивные вкладки без единой отметки и без денег — следы лишних нажатий. */
-function menuCleanArchives() {
+function menuCleanArchives_() {
   var ss = SpreadsheetApp.getActive(), cfg = config_(), killed = [];
   ss.getSheets().forEach(function (sh) {
     var p = sh.getName().split(' — ');
@@ -1326,7 +1377,7 @@ function menuCleanArchives() {
 }
 
 /** Меню/приложение: проверить и починить листы филиалов. */
-function repairSheets() {
+function repairSheets_() {
   cfgDrop_();
   var cfg = config_(), out = [];
   ensureAutoMonth_(); arrangeSheets_(cfg);
@@ -1340,8 +1391,8 @@ function repairSheets() {
   return out;
 }
 
-function menuRepair() {
-  var res = repairSheets(), n = 0;
+function menuRepair_() {
+  var res = repairSheets_(), n = 0;
   res.forEach(function (r) { n += r.fixed; });
   SpreadsheetApp.getActive().toast(n ? 'Подписи столбцов восстановлены, исправлено: ' + n : 'Структура в порядке — чинить нечего');
 }
@@ -1493,7 +1544,7 @@ function reorder_(sheet, branch, cfg) {
  *        без пересчёта и проверок структуры (так ответ приходит заметно быстрее).
  *        Тяжёлое обслуживание всё равно выполняется не чаще раза в 2 минуты.
  */
-function getAppData(light, prevSig) {
+function getAppData_(light, prevSig) {
   var ss = SpreadsheetApp.getActive(), cfg = config_();
   var cache = null, heavy = true, scheduleChanged = false;
   var scheduleSig = scheduleSignature_(cfg);
@@ -1518,7 +1569,8 @@ function getAppData(light, prevSig) {
   // Изменение дней/месяца обходит двухминутный лимит фонового обслуживания.
   var busy = monthTransition_();                                       // идёт смена месяца — только читаем
   if (busy) res.transition = true;
-  var lock = LockService.getDocumentLock(), locked = ((heavy || scheduleChanged) && !busy) ? lock.tryLock(8000) : false;
+  var lock = insideLock_ ? null : LockService.getScriptLock();
+  var locked = (heavy || scheduleChanged) && !busy && (!lock || lock.tryLock(8000));
   try {
     cfg.branches.forEach(function (b) {
       try {
@@ -1532,15 +1584,16 @@ function getAppData(light, prevSig) {
       } catch (err) { res.branches[b.name] = { error: err.message, kids: [], dates: [] }; }
     });
   } finally {
-    if (locked) lock.releaseLock();
+    if (locked && lock) lock.releaseLock();
     if (locked && cache && scheduleChanged) { try { cache.put('schedule_sig', scheduleSig, 21600); } catch (e) {} }
   }
   if (ROLE === 'coach') res = coachView_(res);
   else {
-    try { res.leads = getLeads(); } catch (e) { res.leads = []; }
+    try { res.leads = getLeads_(); } catch (e) { res.leads = []; }
     res.tasks = tasksState_();
     res.coachKey = cfg.coachKey || '';
   }
+  res.scope = scope_(cfg);
   var sig = '';                                        // подпись ответа: если ничего не изменилось, не гоняем данные
   try {
     sig = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(res))).slice(0, 16);
@@ -1627,7 +1680,7 @@ function setCells_(sheet, L, r, obj) {
 
 // ==================== ДЕЙСТВИЯ ====================
 
-function setAttendance(branch, id, dateIso, value) {
+function setAttendance_(branch, id, dateIso, value) {
   return withLock_(function () {
     var cfg = config_(), sh = branchSheet_(branch), L = layout_(sh, cfg.month.year);
     var r = rowById_(sh, L, id);
@@ -1689,18 +1742,20 @@ function addChildRow_(branch, name, group, phone1, phone2, payType, initialCount
   if (amount) appendPaymentLog_(cfg, branch, group, name, single ? 'Разовое' : 'Абонемент × ' + count, amount, id);
   return readBranch_(sh, cfg);
 }
-function addChild(branch, name, group, phone1, phone2, payType, initialCount) {
+function addChild_(branch, name, group, phone1, phone2, payType, initialCount) {
   return withLock_(function () {
     return addChildRow_(branch, name, group, phone1, phone2, payType, initialCount);
   });
 }
 
-function updateChild(branch, id, f) {
+function updateChild_(branch, id, f) {
   return withLock_(function () {
     var cfg = config_(), sh = branchSheet_(branch), L = layout_(sh, cfg.month.year);
     var r = rowById_(sh, L, id);
     var oldGroup = L.col.group ? (txt_(sh.getRange(r, L.col.group).getValue()) || 'Без группы') : '';
     var patch = {};
+    if (f.expectedBalance === undefined || num_(sh.getRange(r,L.col.balance).getValue()) !== Number(f.expectedBalance))
+      throw new Error('Баланс изменился. Обновите карточку.');
     if (f.name) patch.name = f.name;
     if (f.group) patch.group = f.group;
     if (f.phone1 !== undefined) patch.phone1 = f.phone1;
@@ -1718,7 +1773,9 @@ function updateChild(branch, id, f) {
   });
 }
 
-function addPayment(branch, id, type, count) {
+function addPayment_(branch, id, type, count) {
+  if (['single','abon'].indexOf(type)<0 || !Number.isSafeInteger(count) || count<1 || (type==='single' && count!==1))
+    throw new Error('Проверьте количество занятий');
   return withLock_(function () {
     var cfg = config_(), ss = SpreadsheetApp.getActive(), sh = branchSheet_(branch), L = layout_(sh, cfg.month.year);
     var r = rowById_(sh, L, id);
@@ -1768,13 +1825,13 @@ function leadObj_(r, rowIndex) {
   };
 }
 
-function getLeads() {
+function getLeads_() {
   var d = leadRows_(), out = [];
   d.rows.forEach(function (r, i) { if (txt_(r[2])) out.push(leadObj_(r, i + 2)); });
   return out.reverse();
 }
 
-function addLead(branch, name, phone, trialIso, note, extra) {
+function addLead_(branch, name, phone, trialIso, note, extra) {
   return withLock_(function () {
     var sh = leadSheet_(), id = Utilities.getUuid(), x = extra || {};
     var trial = trialIso ? noon_(+trialIso.slice(0, 4), +trialIso.slice(5, 7) - 1, +trialIso.slice(8, 10)) : '';
@@ -1784,13 +1841,19 @@ function addLead(branch, name, phone, trialIso, note, extra) {
     setPhone_(sh.getRange(r, 4), phone);                              // телефон текстом: «+7…» иначе станет формулой
     sh.getRange(r, 1).setNumberFormat('dd.mm.yyyy');
     if (trial) sh.getRange(r, 5).setNumberFormat('dd.mm.yyyy');
-    return getLeads();
+    return getLeads_();
   });
 }
 
 /** Заявка с публичной формы. Вызывается из страницы записи (google.script.run). */
 function submitLead(p) {
+  return withLock_(function(){return publicLead_(p);});
+}
+function publicLead_(p) {
   p = p || {};
+  ['name','note','age','parent','source','phone'].forEach(function(field){
+    if (/^=/.test(txt_(p[field]))) throw new Error('Проверьте поля заявки');
+  });
   var name = txt_(p.name).slice(0, 80);
   var phone = txt_(p.phone).slice(0, 30);
   if (!name) throw new Error('Укажите имя ребёнка');
@@ -1800,7 +1863,7 @@ function submitLead(p) {
   cfg.branches.forEach(function (b) { if (b.name === branch) okBranch = true; });
   if (!okBranch) branch = cfg.branches.length ? cfg.branches[0].name : '';
   var trial = /^\d{4}-\d{2}-\d{2}$/.test(txt_(p.trial)) ? txt_(p.trial) : '';
-  addLead(branch, name, phone, trial, txt_(p.note).slice(0, 300), {
+  addLead_(branch, name, phone, trial, txt_(p.note).slice(0, 300), {
     age: txt_(p.age).slice(0, 20), parent: txt_(p.parent).slice(0, 80), source: txt_(p.source).slice(0, 60) || 'форма'
   });
   return { ok: true, branch: branch, trial: trial };
@@ -1842,7 +1905,7 @@ function leadRowById_(id) {
   return { sheet: d.sheet, row: row, values: d.rows[row - 2] };
 }
 
-function updateLead(id, f) {
+function updateLead_(id, f) {
   return withLock_(function () {
     var t = leadRowById_(id), map = { branch: 2, name: 3, phone: 4, status: 6, group: 7, note: 8 };
     Object.keys(map).forEach(function (k) {
@@ -1854,20 +1917,20 @@ function updateLead(id, f) {
       var v = f.trial ? noon_(+f.trial.slice(0, 4), +f.trial.slice(5, 7) - 1, +f.trial.slice(8, 10)) : '';
       t.sheet.getRange(t.row, 5).setValue(v).setNumberFormat('dd.mm.yyyy');
     }
-    return getLeads();
+    return getLeads_();
   });
 }
 
-function deleteLead(id) {
+function deleteLead_(id) {
   return withLock_(function () {
     var t = leadRowById_(id);
     t.sheet.deleteRow(t.row);
-    return getLeads();
+    return getLeads_();
   });
 }
 
 /** Записался → ученик: строка появляется в листе филиала, статус становится «Занимается». */
-function convertLead(id, group, payType, initialCount) {
+function convertLead_(id, group, payType, initialCount) {
   return withLock_(function () {
     var t = leadRowById_(id), v = t.values;
     var branch = txt_(v[1]), name = txt_(v[2]), phone = txt_(v[3]);
@@ -1876,12 +1939,12 @@ function convertLead(id, group, payType, initialCount) {
     var res = addChildRow_(branch, name, group, phone, '', payType || 'abon', initialCount);
     t.sheet.getRange(t.row, 6).setValue(LEAD_DONE);
     t.sheet.getRange(t.row, 7).setValue(group);
-    return { branch: branch, data: res, leads: getLeads() };
+    return { branch: branch, data: res, leads: getLeads_() };
   });
 }
 
 /** Меняет ребёнка местами с соседом по группе — порядок строк в таблице меняется тоже. */
-function moveChild(branch, id, dir) {
+function moveChild_(branch, id, dir) {
   return withLock_(function () {
     var cfg = config_(), sh = branchSheet_(branch), L = layout_(sh, cfg.month.year);
     var r = rowById_(sh, L, id), lastRow = sh.getLastRow();
@@ -1902,7 +1965,7 @@ function moveChild(branch, id, dir) {
 }
 
 /** Удалить конкретную строку журнала и отменить её сумму в балансе ребёнка. */
-function deletePayment(rowNum, childId, amount, branch) {
+function deletePayment_(rowNum, childId, amount, branch) {
   return withLock_(function () {
     var ss = SpreadsheetApp.getActive(), log = ss.getSheetByName(LOG_SHEET);
     var rn = Math.round(num_(rowNum)), expected = num_(amount), id = String(childId || ''), br = txt_(branch);
@@ -1934,7 +1997,7 @@ function balanceAdjustmentsSheet_() {
   return sh;
 }
 /** Корректировка баланса — отдельная операция, не маскируется под оплату. */
-function adjustBalance(branch, id, delta, reason, operationId) {
+function adjustBalance_(branch, id, delta, reason, operationId) {
   return withLock_(function () {
     var amount = num_(delta), note = txt_(reason).slice(0, 200), opId = txt_(operationId);
     if (!amount || Math.abs(amount) > 10000000) throw new Error('Укажите корректную ненулевую сумму корректировки');
@@ -1971,7 +2034,7 @@ function adjustBalance(branch, id, delta, reason, operationId) {
     return kidResult_(sh, L, row);
   });
 }
-function getPaymentLog(limit, childId) {
+function getPaymentLog_(limit, childId) {
   var ss = SpreadsheetApp.getActive(), month = config_().month.label, out = [];
   var log = ss.getSheetByName(LOG_SHEET);
   if (log && log.getLastRow() >= 2) {
@@ -2051,7 +2114,7 @@ function tasksState_() {
 }
 
 /** Отметить задачу сделанной (undo — вернуть). type: call | shirt | ads. */
-function taskDone(type, key, undo) {
+function taskDone_(type, key, undo) {
   return withLock_(function () {
     var t = tasksState_(), d = todayIso_();
     if (type === 'ads') t.ads = undo ? '' : d;
@@ -2108,7 +2171,7 @@ function saveTransition_(st) { PropertiesService.getDocumentProperties().setProp
 function clearTransition_() { try { PropertiesService.getDocumentProperties().deleteProperty(NM_KEY); } catch (e) {} }
 
 /** Кнопка «Новый месяц» (приложение и меню). Защищена от двойного нажатия. */
-function createNextMonthCopy() {
+function createNextMonthCopy_() {
   cfgDrop_();
   var c = null;
   try { c = CacheService.getDocumentCache(); } catch (e) {}
@@ -2233,14 +2296,14 @@ function finishMonth_(label) {
 }
 
 /** Проверка: выберите checkSetup → «Выполнить» → «Журнал выполнения». */
-function checkSetup() {
+function checkSetup_() {
   var cfg = config_();
   Logger.log('Версия скрипта: ' + VERSION);
   Logger.log('Часовой пояс таблицы: ' + tz_() + ' · скрипта: ' + Session.getScriptTimeZone() + ' · сегодня ' + todayIso_() +
     (tz_() !== Session.getScriptTimeZone() ? ' (пояса разные — это нормально, даты считаются по поясу таблицы)' : ''));
   Logger.log('Автосмена месяца: ' + (ensureAutoMonth_() ? 'включена (1-го числа в 4:00)' : 'не удалось включить — запустите ещё раз и разрешите доступ'));
   arrangeSheets_(cfg);
-  var d = getAppData();
+  var d = getAppData_();
   Logger.log('Таблица: ' + d.ssName);
   Logger.log('Месяц: ' + d.monthLabel + ' · разовое ' + d.config.singlePrice + ' ₽ · абонемент ' + d.config.abonPrice + ' ₽/занятие');
   Object.keys(d.branches).forEach(function (b) {
