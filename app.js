@@ -68,7 +68,7 @@ function api(action, params, timeout, force, requestId, context, target){
   return fetch(target?target.url:API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, signal: ctl?ctl.signal:undefined, body:JSON.stringify({action:action, params:params||[], key:target?target.key:KEY, requestId:requestId||'', scope:context.scope, singlePrice:context.singlePrice, abonPrice:context.abonPrice}) })
     .then(function(r){
       if (r.status===404) throw mkErr('По этому адресу ничего нет (404). В Apps Script: Развернуть → Управление развертываниями → возьмите АКТИВНОЕ развертывание и скопируйте «URL веб-приложения», он заканчивается на /exec.', 'http');
-      if (r.status===401 || r.status===403) throw mkErr('Google не пускает (доступ). При публикации выберите «Запуск от имени: Я» и «Доступ: Все».', 'http');
+      if (r.status===401 || r.status===403){ if(!target)needKey=true; throw mkErr('Google не пускает (доступ). При публикации выберите «Запуск от имени: Я» и «Доступ: Все».', 'http'); }
       if (r.status>=500 || r.status===429) throw mkErr('Сервер Google временно не отвечает ('+r.status+')', 'transient');
       if (!r.ok) throw mkErr('Сервер ответил ' + r.status, 'http');
       return r.text().then(function(t){
@@ -76,13 +76,14 @@ function api(action, params, timeout, force, requestId, context, target){
         if (d && d.ok) {
           if(action==='getAppData' && !(d.result && (d.result.unchanged || d.result.scope)))
             throw mkErr('Требуется обновление Apps Script','http');
+          if(!target && action==='getAppData')needKey=false;
           setDown(false);
           return d.result;
         }
         var e = (d && d.error) || 'Ошибка сервера';
         if (!target && d && d.needKey) { needKey = true; }
         if (/Неизвестное действие/i.test(e)) e = 'Таблица отвечает старым кодом. В Apps Script: Развернуть → Управление развертываниями → карандаш → Версия: Новая версия → Развернуть.';
-        if(/Service invoked too many times|Lock timeout|Could not acquire lock|Lock acquisition timed out|Exceeded maximum execution time|Service unavailable|Internal error|Too many simultaneous invocations|Слишком много запросов/i.test(e)) throw mkErr(e,'transient');
+        if(/Service invoked too many times|Lock timeout|Could not acquire lock|Lock acquisition timed out|Exceeded maximum execution time|Service unavailable|temporarily unavailable|timed out|try again later|Internal error|Too many simultaneous invocations|Слишком много запросов/i.test(e)) throw mkErr(e,'transient');
         throw mkErr(e, 'http');
       });
     })
@@ -527,7 +528,7 @@ function load(silent, force){
   return api('getAppData',[!!silent, (silent && S) ? (S.sig||'') : ''], silent ? 15000 : 25000, !!force || !silent).then(function(d){
     loading=false; loadErr=''; retryDelay=8000; lastLoad=Date.now(); updateSync();
     if (d && d.unchanged){ setServerDay(d.today); if(S)cacheSave(S); checkTrainingDay(); return; }
-    if (S && (ep!==epoch || pending || queueCount() || flushing)){ if(!pending && !queueCount() && !flushing) setTimeout(function(){load(true);},500); return; }                // пока шёл запрос, на экране что-то изменилось — старый ответ не затираем
+    if (S && (ep!==epoch || pending || queueCount() || flushing)){ if(queueCount()&&!needKey)kick(0); else if(!pending && !flushing) setTimeout(function(){load(true);},500); return; }                // пока шёл запрос, на экране что-то изменилось — старый ответ не затираем
     setServerDay(d && d.today);
     var sig=JSON.stringify(d);
     if (silent && !syncProblem && sig===lastSig && S){cacheSave(S);checkTrainingDay();return;}               // ничего не изменилось — не перерисовываем

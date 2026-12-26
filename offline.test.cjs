@@ -45,6 +45,18 @@ const success=result=>({ok:true,status:200,text:async()=>JSON.stringify({ok:true
  await a.recover();assert.equal(a.queueCount(),0);assert.equal(attempts.filter(x=>x==='old-request-id').length,2);assert.equal(seen.size,5);
  assert.equal(a.B().kids.filter(k=>k.attendance[d]).length,5);
  assert.equal(JSON.parse(data.get('bk72_data')).d.branches.A.kids.filter(k=>k.attendance[d]).length,5);
+ // Access errors may be temporary; do not move pending marks to a failed journal or drop them.
+ await a.toggle('kid5',d);
+ a.fetch=async()=>({ok:false,status:403});
+ await a.flush();assert(a.needKey);assert.equal(a.queueCount(),1);assert.equal(a.failedGet().length,0);
+ const reqId=a.queueGet()[0].requestId;
+ a.fetch=async()=>success({...copy(server),sig:'auth-restored'});
+ await a.load(false,true);assert(!a.needKey);assert.equal(a.queueGet()[0].requestId,reqId);
+ // Simulate manual verification by the server, leaving remaining tests with a clean queue.
+ server.branches.A.kids[5].attendance[d]=true;
+ server.branches.A.kids[5].visits=1;
+ await a.flush();assert.equal(a.queueCount(),0);
+ delete server.branches.A.kids[5].attendance[d];server.branches.A.kids[5].visits=0;await a.load(false,true);
  // Temporary per-branch error must not discard the usable roster.
  a.fetch=async()=>success({...copy(server),branches:{A:{error:'temporary',kids:[],dates:[]}}});
  await a.load(false,true);assert.equal(a.B().kids.length,6);assert(a.B().stale);
