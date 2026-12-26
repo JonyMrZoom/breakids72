@@ -34,12 +34,18 @@ const assert=require('node:assert/strict');
  assert.equal(sent.length,9);assert.equal(sent.find(p=>p[1]==='b0k7')[3],false);
  assert.equal(sync.textContent,'Все отметки сохранены');assert.equal(A.queueCount(),0);assert.equal(A.bname(),'Юг');assert.equal(A.curIso(),'2026-12-20');
  let finish;
- A.fetch=()=>new Promise(resolve=>finish=()=>resolve({ok:true,status:200,text:async()=>JSON.stringify({ok:false,error:'test'})}));
- mark(0,'2026-12-20',1);assert.match(sync.textContent,/Сохраняем/);await wait(1);act('setBranch(0)');finish();await A.sendChain;await wait(1);
- assert(!A.S.branches['Юг'].kids[0].attendance['2026-12-20']);assert(A.syncProblem);assert.equal(sync.className,'sync-state error');
+ const authoritative=JSON.parse(JSON.stringify(A.S));
+ A.fetch=(_,o)=>JSON.parse(o.body).action==='setAttendance'
+   ?new Promise(resolve=>finish=()=>resolve({ok:true,status:200,text:async()=>JSON.stringify({ok:false,error:'test'})}))
+   :Promise.resolve({ok:true,status:200,text:async()=>JSON.stringify({ok:true,result:authoritative})});
+ mark(0,'2026-12-20',1);assert.match(sync.textContent,/на устройстве/);
+ assert.equal(A.queueCount(),1);await wait(1);
+ const flushing=A.flush();await wait(1);act('setBranch(0)');finish();await flushing;
+ assert(!A.S.branches['Юг'].kids[0].attendance['2026-12-20']);assert.equal(A.failedGet().length,1);assert.equal(sync.className,'sync-state error');
  // Switching off coach mode should retain the owner navigation and attendance view.
  A.COACH=false;A.render();assert.match(app.html,/Основная навигация/);
  assert.equal(A.bname(),'Центр');assert.equal(A.curIso(),d);
  A.COACH=true;A.render();assert(!app.html.includes('Основная навигация'));
  console.log('PASS: group counts, returning student, undo, filters, search, dates, offline, session refresh, cross-branch rejection');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
