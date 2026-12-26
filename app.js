@@ -40,7 +40,9 @@ function isOnline(){ return navigator.onLine && !netDown; }
 function setDown(v){
   if (netDown === v) return;
   netDown = v;
-  if ((branchScreen(screen)||screen==='more') && !loading) render();             // обновить значок «офлайн»
+  // Do not replace attendance buttons under the user's finger on a network event.
+  updateSync();
+  if (screen!=='main' && screen!=='start' && (branchScreen(screen)||screen==='more') && !loading) render();
 }
 function contextNow(){
   return {scope:S && S.scope, endpoint:API, singlePrice:S && S.config && S.config.singlePrice, abonPrice:S && S.config && S.config.abonPrice};
@@ -65,7 +67,6 @@ function api(action, params, timeout, force, requestId, context, target){
   if (ctl) timer = setTimeout(function(){ ctl.abort(); }, timeout || 25000);   // чтобы запрос не висел вечно
   return fetch(target?target.url:API, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, signal: ctl?ctl.signal:undefined, body:JSON.stringify({action:action, params:params||[], key:target?target.key:KEY, requestId:requestId||'', scope:context.scope, singlePrice:context.singlePrice, abonPrice:context.abonPrice}) })
     .then(function(r){
-      setDown(false);                                       // сервер ответил — связь есть
       if (r.status===404) throw mkErr('По этому адресу ничего нет (404). В Apps Script: Развернуть → Управление развертываниями → возьмите АКТИВНОЕ развертывание и скопируйте «URL веб-приложения», он заканчивается на /exec.', 'http');
       if (r.status===401 || r.status===403) throw mkErr('Google не пускает (доступ). При публикации выберите «Запуск от имени: Я» и «Доступ: Все».', 'http');
       if (r.status>=500 || r.status===429) throw mkErr('Сервер Google временно не отвечает ('+r.status+')', 'transient');
@@ -75,17 +76,20 @@ function api(action, params, timeout, force, requestId, context, target){
         if (d && d.ok) {
           if(action==='getAppData' && !(d.result && (d.result.unchanged || d.result.scope)))
             throw mkErr('Требуется обновление Apps Script','http');
+          setDown(false);
           return d.result;
         }
         var e = (d && d.error) || 'Ошибка сервера';
         if (!target && d && d.needKey) { needKey = true; }
         if (/Неизвестное действие/i.test(e)) e = 'Таблица отвечает старым кодом. В Apps Script: Развернуть → Управление развертываниями → карандаш → Версия: Новая версия → Развернуть.';
+        if(/Service invoked too many times|Lock timeout|Could not acquire lock|Lock acquisition timed out|Exceeded maximum execution time|Service unavailable|Internal error|Too many simultaneous invocations|Слишком много запросов/i.test(e)) throw mkErr(e,'transient');
         throw mkErr(e, 'http');
       });
     })
     .then(function(v){ clearTimeout(timer); return v; }, function(e){
       clearTimeout(timer);
-      if (e && (e.http || e.transient)) throw e;
+      if (e && e.transient){setDown(true);throw e;}
+      if (e && e.http) throw e;
       setDown(true);                                        // запрос не дошёл или не вернулся
       throw mkErr((e && e.name==='AbortError') ? 'Сервер не ответил вовремя (timed out)' : String(e && e.message || e), 'net');
     });
@@ -97,8 +101,8 @@ var cacheTimer = null, cacheRef = null;
 function cacheSave(d){ cacheRef = d; if (!cacheTimer) cacheTimer = setTimeout(cacheNow, 700); }
 function cacheNow(){
   if (cacheTimer){ clearTimeout(cacheTimer); cacheTimer = null; }
-  if (!cacheRef) return;
-  try{ localStorage.setItem('bk72_data', JSON.stringify({t:Date.now(), d:cacheRef})); }catch(e){}
+  if (!cacheRef) return false;
+  try{ localStorage.setItem('bk72_data', JSON.stringify({t:Date.now(), d:cacheRef, clock:{day:SERVER_TODAY, local:SERVER_LOCAL_DAY}})); return true; }catch(e){ return false; }
 }
 window.addEventListener('pagehide', cacheNow);
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState==='hidden') cacheNow(); });
@@ -115,18 +119,19 @@ function writeList(key,a){
 function queueGet(){ return readList('bk72_queue'); }
 function queueSet(a){ writeList('bk72_queue',a); }
 /** В очередь; повторная отметка того же ребёнка в тот же день заменяет прежнюю (уходит только последнее решение). */
-function queueAdd(action, params, requestId, ctx){
+function queueAdd(action, params, requestId, ctx, recovered){
   ctx=ctx||contextNow();
   if(!ctx.scope || ctx.endpoint!==API) throw Error('Не подтверждена таблица');
   requestId=requestId||('bk72-'+Date.now()+'-'+Math.random().toString(36).slice(2));
   var a=queueGet(), from=flushing?1:0;                      // первую запись при отправке не трогаем
-  if (action==='setAttendance'){
+  if (action==='setAttendance' && !recovered){
     for (var i=a.length-1;i>=from;i--){
+      if(a[i].action!==action || a[i].attempted!==false) break; // don't reorder across payments or an ambiguous send
       var p=a[i].params;
       if (a[i].context && a[i].context.scope===ctx.scope && a[i].context.endpoint===ctx.endpoint && a[i].action===action && p[0]===params[0] && p[1]===params[1] && p[2]===params[2]){ a[i].params=params; a[i].requestId=requestId||a[i].requestId||''; queueSet(a); return; }
     }
   }
-  a.push({context:ctx, action:action, params:params, requestId:requestId, t:Date.now()}); queueSet(a);
+  a.push({context:ctx, action:action, params:params, requestId:requestId, t:Date.now(), attempted:!!recovered}); queueSet(a);
 }
 function queueCount(){ return queueGet().length; }
 function failedGet(){ return readList('bk72_failed'); }
@@ -148,14 +153,13 @@ function recover(){
   if (!API) return Promise.resolve();
   if (queueCount()) return flush();
   if (netDown && navigator.onLine){                          // лёгкая проверка: появилась ли связь
-    return api('getAppData',[true,(S&&S.sig)||''],10000,true).then(function(){ retryDelay=8000; return load(true); },
-      function(e){ if (netErr(e)){ retryDelay=Math.min(retryDelay*2,60000); kick(retryDelay); } });
+    return load(true, true); // one real request, not a probe followed by another heavy request
   }
   return Promise.resolve();
 }
 /** Отправляет отложенное строго по порядку; вызывается при появлении связи. */
 function flush(){
-  if (flushing || sending.length || !API || !navigator.onLine) return Promise.resolve(0);
+  if (flushing || sending.length || needKey || !API || !navigator.onLine) return Promise.resolve(0);
   if (!queueCount()) return Promise.resolve(0);
   flushing=true;
   var sent=0, retry=false;
@@ -169,7 +173,7 @@ function flush(){
       rest.shift(); queueSet(rest);
     }
     function review(msg){
-      failedAdd(it,msg); removeFirst();
+      failedAdd(it,msg); removeFirst(); epoch++;
       if(it.action==='setAttendance' && it.context && S && it.context.scope===S.scope){
         // Only a fresh server response can resolve a rejected offline write.
         S.sig=''; lastSig=''; syncProblem='Отметка не подтверждена · обновить';
@@ -179,21 +183,28 @@ function flush(){
     }
     if(!it.context || !it.context.scope || it.context.endpoint!==API || !it.requestId || !QUEUEABLE[it.action])
       return Promise.resolve().then(function(){return review('Старая запись без подтверждённой таблицы или месяца');});
+    // Persist the fact that this operation may reach the server before making the request.
+    if(!it.attempted){ it.attempted=true; queueSet(list); }
     return api(it.action,it.params,30000,true,it.requestId,it.context).then(function(){
-      removeFirst(); sent++; retryDelay=8000; return step();
+      if(it.action==='setAttendance' && S && S.scope===it.context.scope){
+        // Write the optimistic state before deleting its durable operation.
+        cacheSave(S);
+        if(!cacheNow()) throw Error('Нет места для сохранения. Отметка остаётся в очереди.');
+      }
+      removeFirst(); epoch++; sent++; retryDelay=8000; return step();
     },function(e){
       if(needKey){toast(e.message);return;}
-      if(netErr(e)){retry=true;return;}
+      if(netErr(e)){setDown(true);retry=true;return;}
       return review(e.message);
     });
   };
   return Promise.resolve().then(step).then(function(){
     flushing=false;
     if (retry){ retryDelay=Math.min(retryDelay*2,60000); kick(retryDelay); }
-    if (sent && !failedGet().length) toast('Отправлено в таблицу: '+sent);
-    if (branchScreen(screen)||screen==='more') render();
+    if (screen==='main') updateSync();
+    else if (branchScreen(screen)||screen==='more') render();
     if (!retry && !queueCount()){ lastSig=""; if(S) S.sig=""; return load(true); }
-  }, function(e){ flushing=false; toast(e.message); });
+  }, function(e){ flushing=false; syncProblem=e.message; updateSync(); toast(e.message); });
 }
 /** Запросы, которые уже ушли на сервер, но ответа ещё нет. Если приложение закроют
  *  в эту секунду, отметка потерялась бы: держим их список на устройстве и разбираем при запуске. */
@@ -217,7 +228,7 @@ function sendingRecover(){
   left.forEach(function(it){
     if(it.requestId && queueGet().some(function(q){return q.requestId===it.requestId;})) return;
     if(it.action==='setAttendance' && it.context && it.context.endpoint===API && it.context.scope)
-      queueAdd(it.action,it.params,it.requestId,it.context);
+      queueAdd(it.action,it.params,it.requestId,it.context,true);
     else failedAdd(it,'Отправка прервалась. Сверьте с таблицей до повторного ввода.');
   });
   writeList('bk72_sending',[]);
@@ -235,15 +246,28 @@ function send(action, params){
   var it={action:action, params:params, requestId:(window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('bk72-'+Date.now()+'-'+Math.random().toString(36).slice(2))), t:Date.now()};
   it.context=contextNow();
   if(!it.context.scope || monthBusy) return Promise.reject(mkErr('Обновите данные перед записью','http'));
+  // Attendance uses the persistent FIFO immediately, before any network wait.
+  // Older/mixed outstanding writes keep their existing ordering through sendChain.
+  if(action==='setAttendance' && !sending.length){
+    try{
+      if(localStorage.getItem('bk72_apiUrl')!==API || (localStorage.getItem('bk72_key')||'')!==KEY) throw Error('Подключение изменилось. Обновите приложение.');
+      queueAdd(action,params,it.requestId,it.context);
+      kick(0); updateSync();
+      return Promise.resolve({queued:true});
+    }catch(e){return Promise.reject(e);}
+  }
   try{ sendingAdd(it); }catch(e){ return Promise.reject(e); }
-  var enqueue=function(){ queueAdd(action,params,it.requestId,it.context); sendingDone(it); kick(netDown ? retryDelay : 0); render(); return { queued:true }; };
+  var enqueue=function(attempted){ queueAdd(action,params,it.requestId,it.context,!!attempted); sendingDone(it); kick(netDown ? retryDelay : 0); if(screen==='main')updateSync();else render(); return { queued:true }; };
   var run=function(){
-    if (it.context.endpoint!==API || localStorage.getItem("bk72_apiUrl")!==API || localStorage.getItem("bk72_key")!==KEY){sendingDone(it);throw Error("Проверьте подключение и обновите страницу");}
+    if (it.context.endpoint!==API || localStorage.getItem("bk72_apiUrl")!==API || localStorage.getItem("bk72_key")!==KEY){failedAdd(it,'Подключение изменилось. Сверьте операцию.');sendingDone(it);throw Error("Проверьте подключение и обновите страницу");}
     if (!API){ sendingDone(it); return Promise.reject(mkErr('Сервер не подключён — откройте Настройки')); }
     if (queueCount() || !isOnline()) return enqueue();
-    return api(action, params, action==='setAttendance' ? 45000 : 30000, false, it.requestId,it.context).then(function(r){ sendingDone(it); return r; }, function(e){
-      if (netErr(e) && !needKey) return enqueue();
-      if (['addPayment','convertLead','addChild'].indexOf(action)>=0) failedAdd(it,e.message);
+    return api(action, params, 30000, false, it.requestId,it.context).then(function(r){
+      if(action==='setAttendance' && S && S.scope===it.context.scope){cacheSave(S);if(!cacheNow())return enqueue(true);}
+      sendingDone(it); return r;
+    }, function(e){
+      if (netErr(e) || (action==='setAttendance' && needKey)) return enqueue(true);
+      if (['setAttendance','addPayment','convertLead','addChild'].indexOf(action)>=0) failedAdd(it,e.message);
       sendingDone(it);
       throw e;
     });
@@ -252,13 +276,14 @@ function send(action, params){
   sendChain = p.catch(function(){});
   return p;
 }
-window.addEventListener('online', function(){ netDown=false; if (queueCount()) flush(); else load(true); });
-window.addEventListener('offline', function(){ if (branchScreen(screen)||screen==='more') render(); });
+window.addEventListener('online', function(){ netDown=false; retryDelay=8000; updateSync(); if (queueCount()) flush(); else load(true,true); });
+window.addEventListener('offline', function(){ updateSync(); if (screen!=='main' && screen!=='start' && (branchScreen(screen)||screen==='more')) render(); });
 
 /** Применяет к свежим данным то, что ещё не ушло в таблицу, — чтобы отметки не «пропадали» после обновления. */
-function applyQueue(d, only){
+function applyQueue(d, only, attendanceOnly){
   if (!d || !d.branches) return d;
   queueGet().forEach(function(it){
+    if(attendanceOnly && it.action!=='setAttendance') return;
     if(!it.context || it.context.endpoint!==API || it.context.scope!==(only && S ? S.scope : d.scope)) return;
     try{
       var p=it.params;
@@ -272,7 +297,7 @@ function applyQueue(d, only){
         d.leads=(d.leads||[]).filter(function(x){return String(x.id)!==String(p[0]);});
         return;
       }
-      var b=d.branches[p[0]]; if (!b || !b.kids || (only && p[0]!==only)) return;
+      var b=d.branches[p[0]]; if (!b || !b.kids || (only && p[0]!==only) || (b.stale && it.action!=='setAttendance')) return;
       var k=null;
       if (it.action!=='addChild') for (var i=0;i<b.kids.length;i++) if (b.kids[i].id===p[1]){ k=b.kids[i]; break; }
       if (it.action==='setAttendance' && k){
@@ -317,7 +342,16 @@ function normalize(d){
 /** Принять данные с сервера как текущие. */
 function adopt(d){
   if (d && d.configured && (!d.branches || !d.config || !d.month)) throw mkErr('Сервер вернул неполные данные — попробуйте обновить', 'transient');
-  if (d && /^\d{4}-\d{2}-\d{2}$/.test(d.today||'')) SERVER_TODAY=d.today;
+  if (d) setServerDay(d.today);
+  // A temporary per-branch server error must not erase the last usable roster.
+  if(S && S.scope && S.scope===d.scope && d.branches && S.branches){
+    Object.keys(d.branches).forEach(function(n){
+      var old=S.branches[n], fresh=d.branches[n];
+      if(fresh && fresh.error && old && !old.error && Array.isArray(old.kids) && Array.isArray(old.dates)){
+        d.branches[n]=Object.assign({},old,{stale:true}); d.sig='';
+      }
+    });
+  }
   if(S && d.configured && S.configured){
     var old=branches(), next=d.config.branches;
     function remap(i){return i<0?-1:next.indexOf(old[i]);}
@@ -396,8 +430,18 @@ function isTel(t){ return t && t.tagName==='INPUT' && t.type==='tel'; }
 document.addEventListener('input', function(e){ if(isTel(e.target)) e.target.value=fmtPhone(e.target.value); });
 document.addEventListener('focus', function(e){ if(isTel(e.target) && !e.target.value) e.target.value='+7 '; }, true);
 document.addEventListener('blur', function(e){ if(isTel(e.target) && e.target.value.replace(/\D/g,'').length<2) e.target.value=''; }, true);
-var SERVER_TODAY = '';
-function today(){ if (/^\d{4}-\d{2}-\d{2}$/.test(SERVER_TODAY)) return SERVER_TODAY; var d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+var SERVER_TODAY = '', SERVER_LOCAL_DAY = '';
+function localDay(at){ var d=at===undefined?new Date():new Date(at); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+function setServerDay(day, local){
+  if(/^\d{4}-\d{2}-\d{2}$/.test(day||'')){SERVER_TODAY=day; SERVER_LOCAL_DAY=local||localDay();}
+}
+function today(){
+  var local=localDay();
+  if(!SERVER_TODAY || !SERVER_LOCAL_DAY) return local;
+  // Advance the last verified table day by elapsed local calendar days, including after offline midnight.
+  var offset=Math.round((Date.parse(local)-Date.parse(SERVER_LOCAL_DAY))/86400000);
+  return addDays(SERVER_TODAY,offset);
+}
 function lbl(iso){ return iso.slice(8,10)+'.'+iso.slice(5,7); }
 /** Сдвиг даты 'yyyy-mm-dd' на n дней без часовых поясов. */
 function addDays(iso, n){ var p=String(iso).split('-'), t=new Date(Date.UTC(+p[0],+p[1]-1,+p[2]+n)); return t.getUTCFullYear()+'-'+pad(t.getUTCMonth()+1)+'-'+pad(t.getUTCDate()); }
@@ -441,6 +485,7 @@ function scopedRoster(sel){
     if(sel>=0 && sel!==i) return;
     var b=S.branches[name];
     if(!b || b.error || !Array.isArray(b.kids)){missing.push(name);return;}
+    if(b.stale)missing.push(name);
     b.kids.forEach(function(k){ rows.push({branch:name,k:k}); });
   });
   var confirmed=rows.filter(function(r){return !r.k.pendingNew;});
@@ -472,26 +517,31 @@ function curIso(){
 }
 
 // ======== загрузка ========
-function load(silent){
+function load(silent, force){
   if (!API){ S=null; render(); return Promise.resolve(); }
   if (loading) return Promise.resolve();
-  if (silent && queueCount() && isOnline()) return flush();   // сначала отправим то, что накопилось офлайн
-  if (silent && !isOnline()){ kick(0); return Promise.resolve(); }   // связи нет — не дёргаем сеть и не перерисовываем зря
+  if (queueCount() && navigator.onLine && !flushing && !sending.length && !needKey) return flush();
+  if (flushing || sending.length || pending) return Promise.resolve();
+  if (!navigator.onLine || (silent && !force && netDown)){ if(navigator.onLine) kick(retryDelay); else if(!S){loadErr='Нет интернета и сохранённого списка. Подключитесь к сети один раз.';render();} return Promise.resolve(); }   // связи нет — не дёргаем сеть и не перерисовываем зря
   loading=true; var ep=epoch; if(!silent) render();
-  return api('getAppData',[!!silent, (silent && S) ? (S.sig||'') : ''], silent ? 15000 : 25000).then(function(d){
-    loading=false; loadErr=''; lastLoad=Date.now(); updateSync();
-    if (d && d.unchanged){ if (/^\d{4}-\d{2}-\d{2}$/.test(d.today||'')) SERVER_TODAY=d.today; return; }
-    if (S && (ep!==epoch || pending)) return;                // пока шёл запрос, на экране что-то изменилось — старый ответ не затираем
+  return api('getAppData',[!!silent, (silent && S) ? (S.sig||'') : ''], silent ? 15000 : 25000, !!force || !silent).then(function(d){
+    loading=false; loadErr=''; retryDelay=8000; lastLoad=Date.now(); updateSync();
+    if (d && d.unchanged){ setServerDay(d.today); if(S)cacheSave(S); checkTrainingDay(); return; }
+    if (S && (ep!==epoch || pending || queueCount() || flushing)){ if(!pending && !queueCount() && !flushing) setTimeout(function(){load(true);},500); return; }                // пока шёл запрос, на экране что-то изменилось — старый ответ не затираем
+    setServerDay(d && d.today);
     var sig=JSON.stringify(d);
-    if (silent && !syncProblem && sig===lastSig && S) return;               // ничего не изменилось — не перерисовываем
-    adopt(d); syncProblem=''; lastSig=sig;
+    if (silent && !syncProblem && sig===lastSig && S){cacheSave(S);checkTrainingDay();return;}               // ничего не изменилось — не перерисовываем
+    adopt(d); syncProblem=''; lastSig=d.sig?sig:'';
     if (bi>=branches().length) bi=0;
     if (route()) return;
     render(); refreshSheet();
   }).catch(function(e){
     loading=false;
-    if (netErr(e) && S){ loadErr=e.message; if (!silent) toast('Нет связи — работаю с сохранёнными данными'); render(); return; }   // офлайн — работаем на кеше
-    if (needKey){ screen='settings'; render(); toast(e.message); return; }   // сервер просит ключ — сразу в настройки
+    if (netErr(e)){
+      setDown(true); loadErr=e.message; retryDelay=Math.min(retryDelay*2,60000); kick(retryDelay);
+      if(S){ if(!silent) toast('Нет связи — работаю с сохранёнными данными'); updateSync(); checkTrainingDay(); return; }
+    }   // офлайн — работаем на кеше
+    if (needKey){ if(!S){screen='settings';render();} else updateSync(); toast(e.message); return; }   // сервер просит ключ — сразу в настройки
     loadErr=e.message; updateSync();
     if(!silent){ render(); }
     toast(e.message);
@@ -500,27 +550,43 @@ function load(silent){
 /** Куда попадаем после получения данных: стартовый экран только в день тренировки. */
 function route(){
   if (!S || !S.configured || screen==='settings' || screen==='leads') return false;
-  if (session && session.day !== today()){ resetRoster(); session = null; sessionSave(); }   // наступил новый день — спросим заново
+  shownTrainingDay=today();
+  if (session && session.day !== today()){ resetRoster(); sel={}; session = null; sessionSave(); if(screen==='start')pick.iso=suggestIso(pick.bi); }   // наступил новый день — спросим заново
+  if (session && session.skipped && !session.iso && trainsToday().length && screen!=='start'){session=null;sessionSave();}
   if (session && branches().indexOf(session.branch)>=0){      // вернулись в тот же день — восстановим выбор
     bi = branches().indexOf(session.branch);
     if(!groupRestored){ gf=session.group||''; groupRestored=true; }
     if (session.iso && !sel[session.branch]) sel[session.branch] = session.iso;
   }
   if (session && branches().indexOf(session.branch)<0){ session=null;sessionSave();resetRoster(); }
-  if (session) return false;
-  if (screen==='start'){ fixPick(); render(); return true; }          // уже на стартовом экране: не сбрасываем выбор человека
+  if (screen==='start'){ fixPick(); render(); return true; }
+  if (session) return false;          // уже на стартовом экране: не сбрасываем выбор человека
   var tr = trainsToday();
   if (tr.length) { openStart(tr[0]); return true; }                  // сегодня тренировка — стартовый экран
   session = { branch: bname(), iso: null, day: today(), skipped: true }; sessionSave();
   return false;
 }
+var shownTrainingDay='';
+function checkTrainingDay(){
+  if(!S || !S.configured || sheetKey || pending || !/^(main|home|start)$/.test(screen)) return;
+  var day=today(); if(shownTrainingDay===day) return;
+  shownTrainingDay=day;
+  if(screen==='start' && (!session || session.day!==day)){ pick.iso=suggestIso(pick.bi); }
+  if(!route()) render();
+}
 setInterval(function(){
+  if(document.visibilityState==='visible') checkTrainingDay();
   var a=document.activeElement;
-  if (API && (branchScreen(screen)||screen==='more') && !sheetKey && !pending && !loading && document.visibilityState==='visible' && !(a && a.tagName==='INPUT')) load(true);
+  if (API && (branchScreen(screen)||screen==='more'||screen==='start') && !sheetKey && !pending && !loading && document.visibilityState==='visible' && !(a && a.tagName==='INPUT')) load(true);
 }, 45000);
-document.addEventListener('visibilitychange', function(){ if (API && document.visibilityState==='visible' && (branchScreen(screen)||screen==='more') && !pending && Date.now()-lastLoad>8000) load(true); });
+document.addEventListener('visibilitychange', function(){ if (API && document.visibilityState==='visible'){ checkTrainingDay(); if((branchScreen(screen)||screen==='more'||screen==='start') && !pending && Date.now()-lastLoad>8000) load(true); } });
 
 // ======== главный экран ========
+function reloadSafely(){
+  if(sending.length || pending){toast('Подождите, сохраняются операции.');return;}
+  if(cacheRef && !cacheNow()){toast('Не удалось сохранить данные. Не очищайте приложение.');return;}
+  location.reload();
+}
 function themeColor(){
   var m=document.querySelector('meta[name="theme-color"]');
   if (m) m.setAttribute('content', screen==='home' ? '#24272D' : '#F4F5F7');
@@ -608,10 +674,10 @@ function renderInner(){
   else {
     var b=B();
     h+='<div class="content">';
-    if (b.error) h+='<div class="err">'+esc(b.error)+'</div>';
-    else h+=(updateReady?'<div class="banner"><span>Вышла новая версия приложения.</span><button onclick="location.reload()">Обновить</button></div>':'')+
+    if (!b || b.error) h+='<div class="err">'+esc(b&&b.error||'Филиал не загрузился. Повторите при появлении связи.')+'</div>';
+    else h+=(updateReady?'<div class="banner"><span>Вышла новая версия приложения.</span><button onclick="reloadSafely()">Обновить</button></div>':'')+
       (S.transition?'<div class="banner"><span>Смена месяца не завершилась (сбой связи с Google). Отметки сохранены в архиве.</span><button onclick="newMonth(true)">Завершить</button></div>':(monthBehind()?('<div class="banner"><span>Начался новый месяц, а таблица ещё за <b>'+esc(S.monthLabel)+'</b>.</span><button onclick="newMonth()">Открыть новый месяц</button></div>'):''))+
-      calWarn(bname())+
+      (b.stale?'<div class="hint">Сохранённый список: филиал временно не загрузился. Отметки доступны.</div>':'')+calWarn(bname())+
       strip(b)+summary(b)+'<input class="search" id="q" type="search" placeholder="Найти ребёнка" value="'+esc(q)+'" oninput="q=this.value;filter()">'+list(b);
     h+='</div>';
     // кнопки «+» здесь нет намеренно: плавающая кнопка перекрывала бы собой отметку одного из детей.
@@ -717,7 +783,9 @@ function setAttendanceMode(mode){
   attendanceMode=mode; q=''; sortMode='sheet'; render();
 }
 function inspectSync(){
-  if(syncProblem || loadErr){if(isOnline())load(false);else toast('Проверьте соединение');}
+  if(failedGet().length || needKey){openSettings();}
+  else if(queueCount() && navigator.onLine){flush();}
+  else if(syncProblem || loadErr || netDown){if(navigator.onLine)load(false,true);else toast('Проверьте соединение');}
   else openSettings();
 }
 function updateSync(){
@@ -727,7 +795,7 @@ function updateSync(){
   var type='ok', msg='Все отметки сохранены';
   if(syncProblem || bad){ type='error'; msg=syncProblem || 'Требуют сверки: '+bad; }
   else if(needKey){type='error';msg='Проверьте доступ';}
-  else if(n || !isOnline()){type='wait'; msg=(!isOnline()?'Нет сети':'В очереди')+(n?' · '+n+' на устройстве':'');}
+  else if(n || !isOnline()){type='wait'; msg=(!isOnline()?'Нет сети':flushing?'Отправляем':'В очереди')+(n?' · '+n+' на устройстве':'');}
   else if(busy || flushing){type='busy';msg='Сохраняем'+(busy?' · '+busy:'…');}
   else if(loadErr){type='error';msg='Сбой связи · обновить';}
   else if(!S || !S.scope || loading){type='busy';msg='Проверяем связь…';}
@@ -757,13 +825,13 @@ function sortKids(a){
   return a.slice().sort(function(x,y){ return (y.visits-x.visits) || x.name.localeCompare(y.name,'ru'); });
 }
 function kidCard(k, s){
-  var on=!!k.attendance[s], future=s>today();
+  var on=!!k.attendance[s], future=s>today(), valid=B() && (B().dates||[]).some(function(d){return d.iso===s;});
   if (k.pendingNew) return '<div class="card" data-n="'+esc(k.name.toLowerCase())+'"><div class="main"><div class="nm">'+esc(k.name)+'</div>'+
     '<div class="meta"><span class="pill miss">ждёт отправки в таблицу</span></div></div></div>';
   return '<div class="card" data-n="'+esc(k.name.toLowerCase())+'"><div class="main"'+(COACH?'':' onclick="openKid(\''+k.id+'\')"')+'><div class="nm">'+esc(k.name)+'</div>'+
     '<div class="meta"><span class="pill v">'+k.visits+' зан.</span>'+(COACH?'':'<span class="pill '+money(k.remainder)+'">'+srub(k.remainder)+'</span>')+
     (away(k)&&!on?'<span class="pill miss">'+k.missed+' '+plural(k.missed,'пропуск','пропуска','пропусков')+' подряд</span>':'')+'</div></div>'+
-    '<button '+(lockedDate(s)||future?'disabled ':'')+'aria-pressed="'+on+'" class="mark'+(on?' on':'')+(future&&!on?' future':'')+(on&&isArmed(k.id,s)?' armed':'')+'" data-k="'+esc(markKey(k.id,s))+'" onclick="toggle(\''+k.id+'\',\''+s+'\')" aria-label="'+(on?'Снять отметку (нажать дважды)':'Отметить')+' · '+esc(k.name)+'">'+(isArmed(k.id,s)?IC.x:IC.check)+'</button></div>';
+    '<button '+(!valid||lockedDate(s)||future?'disabled ':'')+'aria-pressed="'+on+'" class="mark'+(on?' on':'')+(future&&!on?' future':'')+(on&&isArmed(k.id,s)?' armed':'')+'" data-k="'+esc(markKey(k.id,s))+'" onclick="toggle(\''+k.id+'\',\''+s+'\')" aria-label="'+(on?'Снять отметку (нажать дважды)':'Отметить')+' · '+esc(k.name)+'">'+(isArmed(k.id,s)?IC.x:IC.check)+'</button></div>';
 }
 /** Выбор группы: «Все группы» + по одной кнопке на группу. Показывается, только если групп больше одной. */
 function gchips(kids){
@@ -1046,7 +1114,7 @@ function upcoming(sel){
 }
 function goTrain(i, iso){ bi=i; resetRoster(); try{localStorage.setItem('bk72_branch',i);}catch(e){} sel[bname()]=iso; rememberClass(); q=''; screen='main'; render(); }
 function alertsHtml(names){
-  return (updateReady?'<div class="banner"><span>Вышла новая версия приложения.</span><button onclick="location.reload()">Обновить</button></div>':'')+
+  return (updateReady?'<div class="banner"><span>Вышла новая версия приложения.</span><button onclick="reloadSafely()">Обновить</button></div>':'')+
     (S.transition?'<div class="banner"><span>Смена месяца не завершилась (сбой связи с Google). Отметки сохранены в архиве.</span><button onclick="newMonth(true)">Завершить</button></div>':(monthBehind()?('<div class="banner"><span>Начался новый месяц, а таблица ещё за <b>'+esc(S.monthLabel)+'</b>.</span><button onclick="newMonth()">Открыть новый месяц</button></div>'):''))+
     names.map(calWarn).join('');
 }
@@ -1543,7 +1611,7 @@ function renderStart(){
   var all = b.dates||[], past = all.filter(function(d){ return d.iso<=t; });
   var notYet = all.length>0 && past.length===0;             // все тренировки месяца ещё впереди
   var coachNo = COACH && !notYet && !pick.iso;              // у тренера сегодня/вчера занятий нет
-  var ready = !!pick.iso && !b.error && !notYet, isToday = pick.iso===t;
+  var ready = !!pick.iso && !b.error && !notYet && pick.iso<=t && !lockedDate(pick.iso) && all.some(function(d){return d.iso===pick.iso;}), isToday = pick.iso===t;
   var kk=b.kids||[], grs={}, debts=0, came=0;
   kk.forEach(function(k){ grs[k.group]=1; if(isDebtor(k)) debts++; if(pick.iso && k.attendance[pick.iso]) came++; });
   var mini = kk.length ? ('<div class="mini a4">'+
@@ -1560,6 +1628,7 @@ function renderStart(){
         '<div class="who"><div class="hi">'+esc(greet())+'</div><div class="dt">'+esc(humanDate(today()))+'</div></div></div>'+
       '<h1>Тренировка</h1>'+
       '<p class="lead">Подтвердите адрес и дату — отметки запишутся именно в этот день.</p>'+
+      '<button id="sync-state" class="sync-state" onclick="inspectSync()" aria-live="polite"></button>'+
       '<div class="step a1"><i>1</i>Адрес</div><div class="pickbig a2">'+list+'</div>'+
       '<div class="step a3"><i>2</i>Дата тренировки · '+esc(S.monthLabel)+'</div><div class="dates" id="dates">'+dates+'</div>'+warn+
       mini+
@@ -1577,7 +1646,8 @@ function renderStart(){
 function pickBranch(i){ pick.bi=i; pick.iso=suggestIso(i); render(); }
 function pickDay(iso){ pick.iso=iso; render(); }
 function startGo(){
-  if (!pick.iso) return;
+  var b=S && S.branches[branches()[pick.bi]];
+  if (!pick.iso || !b || b.error || pick.iso>today() || lockedDate(pick.iso) || !(b.dates||[]).some(function(d){return d.iso===pick.iso;})) return;
   resetRoster(); bi = pick.bi; try{ localStorage.setItem('bk72_branch', bi); }catch(e){}
   sel[bname()] = pick.iso;
   session = { branch: bname(), iso: pick.iso, day: today() }; sessionSave();
@@ -1632,7 +1702,8 @@ function applyMark(k,iso,val){
   k.visits+=val?1:-1; k.remainder=k.balance-k.visits*k.price;
 }
 function toggle(id, iso, undo){
-  var k=kid(id); if(!k) return;
+  if(!S || !S.scope){toast('Один раз загрузите список с интернетом.');return;}
+  var k=kid(id); if(!k || k.pendingNew || !B() || !(B().dates||[]).some(function(d){return d.iso===iso;})) return;
   var key=markKey(id,iso), now=Date.now();
   if (k.attendance[iso]){                                   // снятие отметки
     if (!undo && lastAdd[key] && now-lastAdd[key]<GUARD_MS) return;
@@ -2192,7 +2263,7 @@ function openLog(){
 }
 
 if (window.self===window.top && 'serviceWorker' in navigator){
-  window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
+  window.addEventListener('load', function(){ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(function(){}); });
   navigator.serviceWorker.addEventListener('message', function(ev){
     if (ev.data && ev.data.type==='update'){ updateReady=true; if (branchScreen(screen)||screen==='more') render(); }   // новая версия скачана — предложим обновиться, не перезагружая посреди работы
   });
@@ -2200,7 +2271,8 @@ if (window.self===window.top && 'serviceWorker' in navigator){
 try{readList('bk72_failed');readList('bk72_queue');sendingRecover();}
 catch(e){alert('Не удалось открыть локальные операции. Не очищайте данные. '+e.message);throw e;}
 var cached = cacheLoad();
-if (cached && API){ S = cached.d; if (S && /^\d{4}-\d{2}-\d{2}$/.test(S.today||'')) SERVER_TODAY=S.today; normalize(S); lastSig = ''; if (bi>=branches().length) bi=0; route(); }   // мгновенный старт из кеша
+if (cached && API){ S = cached.d; var clock=cached.clock; setServerDay(clock&&clock.day||S.today, clock&&clock.local||localDay(cached.t||Date.now())); normalize(S); applyQueue(S,null,true); cacheSave(S); lastSig = ''; if (bi>=branches().length) bi=0; shownTrainingDay=today(); route(); }   // мгновенный старт из кеша
 render();
 load(!!cached);                                                // не ждём отправки очереди: экран уже на кеше
 document.addEventListener('visibilitychange', function(){ if (document.visibilityState==='visible') recover(); });
+
